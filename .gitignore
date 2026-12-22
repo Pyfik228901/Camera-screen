@@ -1,0 +1,44 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+.vs/
+
+# Binaries & artifacts
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.obj
+*.o
+*.a
+*.lib
+*.res
+*.log
+*.mp4
+*.mkv
+*.wav
+*.flac
+*.m4a
+
+# User runtime config
+config.json
+
+# AI / editor metadata
+.agent/
+.agents/
+.claude/
+.gemini/
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.clinerules
+.aider*
+.vscode/
+SKILL.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.github/copilot-instructions.md

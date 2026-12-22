@@ -1,0 +1,612 @@
+#include "App.h"
+#include "core/Logger.h"
+#include "encoder/AudioFileEncoder.h"
+#include "platform/PlatformFactory.h"
+
+#include <imgui.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <thread>
+
+namespace verdant {
+
+namespace {
+
+std::string PathToUtf8(const std::filesystem::path& p) {
+    auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::filesystem::path Utf8ToPath(const std::string& s) {
+    return std::filesystem::path(std::u8string(
+        reinterpret_cast<const char8_t*>(s.data()),
+        reinterpret_cast<const char8_t*>(s.data() + s.size())));
+}
+
+} // namespace
+
+Application::~Application() {
+    m_recorder.Stop();
+    if (m_platform) m_platform->Shutdown();
+    m_audio.Shutdown();
+    if (m_capture) m_capture->Shutdown();
+    ShutdownImGui();
+    if (m_gfx) m_gfx->Shutdown();
+}
+
+bool Application::InitImGui() {
+    if (m_imguiReady || !m_gfx || !m_platform) return m_imguiReady;
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;
+
+    Theme::ApplyStyle(m_gfx->DpiScale());
+    Theme::LoadFonts(m_gfx->DpiScale(), m_platform->ExecutableDirectory(), m_fonts);
+
+    if (!m_gfx->InitImGuiBackend()) {
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    m_imguiReady = true;
+    return true;
+}
+
+void Application::ShutdownImGui() {
+    if (!m_imguiReady) return;
+    if (m_gfx) {
+        m_gfx->WaitIdle();
+        m_gfx->ShutdownImGuiBackend();
+    }
+    ImGui::DestroyContext();
+    m_imguiReady = false;
+}
+
+void Application::RebuildFontsForDpi(float newDpi) {
+    if (!m_imguiReady || !m_gfx || !m_platform) return;
+    m_gfx->WaitIdle();
+    Theme::ApplyStyle(newDpi);
+    Theme::LoadFonts(newDpi, m_platform->ExecutableDirectory(), m_fonts);
+    m_gfx->RebuildImGuiFontTexture();
+    m_gfx->SetTitlebarDragMetrics(m_ui.TitlebarHeightPx(newDpi),
+                                  m_ui.TitlebarRightButtonsWidthPx(newDpi));
+}
+
+void Application::ShowToast(const std::string& msg, bool isError) {
+    m_toastMsg = msg;
+    m_toastError = isError;
+    m_toastTimer = 4.5f;
+}
+
+void Application::RefreshCaptureTargets() {
+    if (!m_capture) return;
+    m_monitors = m_capture->EnumerateMonitors();
+    m_windows  = m_capture->EnumerateWindows();
+    if (!m_monitors.empty()) {
+        m_config.monitorIndex = std::clamp(m_config.monitorIndex, 0, static_cast<int>(m_monitors.size()) - 1);
+    }
+    if (!m_windows.empty()) {
+        m_selectedWindowIdx = std::clamp(m_selectedWindowIdx, 0, static_cast<int>(m_windows.size()) - 1);
+    } else {
+        m_selectedWindowIdx = 0;
+    }
+}
+
+void Application::ApplyActiveCaptureTarget() {
+    if (!m_capture) return;
+    if (m_recorder.IsRecording()) {
+        m_capture->SetCursorEnabled(m_config.captureCursor);
+        return;
+    }
+
+    if (m_config.activeMode == AppMode::Voice) {
+        m_capture->StopCapture();
+        return;
+    }
+
+    if (m_config.activeMode == AppMode::DiscordCall) {
+        if (m_config.discordCaptureVideo) {
+            uint64_t discId = m_capture->FindDiscordWindowId();
+            if (discId != 0) {
+                m_capture->StartWindowCapture(discId, m_config.captureCursor);
+            } else if (m_capture->SupportsInteractivePortal()) {
+                m_capture->StartWindowCapture(0, m_config.captureCursor);
+            } else {
+                m_capture->StopCapture();
+                ShowToast("Окно Discord не найдено — откройте Discord для захвата видео", true);
+            }
+        } else {
+            m_capture->StopCapture();
+        }
+        return;
+    }
+
+    if (m_config.activeMode == AppMode::Screen) {
+        if (m_capture->SupportsInteractivePortal() && m_config.captureBackend == CaptureBackendPref::Primary) {
+            // Wayland ScreenCast Portal opens an interactive system prompt only when explicitly requested
+            return;
+        }
+        if (m_config.captureSource == CaptureSourceType::Window) {
+            if (!m_windows.empty()) {
+                int idx = std::clamp(m_selectedWindowIdx, 0, static_cast<int>(m_windows.size()) - 1);
+                if (!m_capture->StartWindowCapture(m_windows[idx].nativeId, m_config.captureCursor)) {
+                    ShowToast("Не удалось захватить выбранное окно", true);
+                }
+            } else {
+                m_capture->StopCapture();
+            }
+        } else {
+            if (!m_monitors.empty()) {
+                int idx = std::clamp(m_config.monitorIndex, 0, static_cast<int>(m_monitors.size()) - 1);
+                m_capture->StartMonitorCapture(m_monitors[idx].nativeId,
+                                               m_config.captureBackend,
+                                               m_config.captureCursor);
+            }
+        }
+    }
+}
+
+void Application::ToggleRecording() {
+    if (m_recorder.IsRecording()) {
+        m_recorder.Stop();
+        RecordingStats st = m_recorder.GetStats();
+        if (!st.lastOutputPath.empty()) {
+            std::filesystem::path p = Utf8ToPath(st.lastOutputPath);
+            ShowToast("Сохранено: " + PathToUtf8(p.filename()), false);
+        } else {
+            ShowToast("Запись остановлена", false);
+        }
+        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Готов к записи");
+    } else {
+        if (m_config.activeMode == AppMode::Settings) {
+            m_config.activeMode = AppMode::Screen;
+            ApplyActiveCaptureTarget();
+        }
+        if (m_config.activeMode == AppMode::Screen && m_capture && !m_capture->IsCapturing() &&
+            m_capture->SupportsInteractivePortal()) {
+            m_capture->StartInteractivePortalCapture(m_config.captureCursor);
+        }
+
+        if (m_recorder.Start(m_config, m_gfx.get(), m_capture.get(), &m_audio)) {
+            ShowToast("Запись запущена", false);
+            if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Идёт запись");
+        } else {
+            RecordingStats st = m_recorder.GetStats();
+            ShowToast(st.lastError.empty() ? "Ошибка старта записи" : st.lastError, true);
+        }
+    }
+}
+
+void Application::TogglePause() {
+    if (!m_recorder.IsRecording()) return;
+    if (m_recorder.IsPaused()) {
+        m_recorder.Resume();
+        ShowToast("Запись продолжена", false);
+        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Идёт запись");
+    } else {
+        m_recorder.Pause();
+        ShowToast("Запись на паузе", false);
+        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Пауза");
+    }
+}
+
+void Application::ToggleMicMute() {
+    m_config.micMuted = !m_config.micMuted;
+    m_audio.ApplyConfig(m_config);
+    ShowToast(m_config.micMuted ? "Микрофон отключён" : "Микрофон включён", false);
+}
+
+void Application::OpenOutputFolder() {
+    if (!m_platform) return;
+    const std::string& dirStr = (m_config.activeMode == AppMode::Voice && !m_config.audioDirectory.empty())
+        ? m_config.audioDirectory : m_config.outputDirectory;
+    std::filesystem::path dir = dirStr.empty() ? m_platform->DefaultVideoDirectory() : Utf8ToPath(dirStr);
+    m_platform->OpenDirectoryInFileManager(dir);
+}
+
+void Application::BrowseOutputFolder() {
+    if (!m_platform) return;
+    std::string chosen;
+    if (m_platform->BrowseForFolder("Выберите папку для сохранения записей", chosen) && !chosen.empty()) {
+        m_config.outputDirectory = chosen;
+        m_config.Save(m_platform->DefaultConfigPath());
+        ShowToast("Папка сохранения обновлена", false);
+    }
+}
+
+bool Application::HandleDeviceLost() {
+    VLOG_WARN("GPU device lost detected — attempting recovery...");
+    if (m_recorder.IsRecording()) {
+        m_recorder.Stop();
+        ShowToast("Запись остановлена: перезапуск видеодрайвера", true);
+    }
+    if (m_capture) m_capture->Shutdown();
+    if (!m_gfx->RecoverDevice()) {
+        VLOG_ERROR("GPU device recovery failed.");
+        return false;
+    }
+    if (m_capture) m_capture->Initialize(m_gfx.get());
+    RefreshCaptureTargets();
+    ApplyActiveCaptureTarget();
+    ShowToast("Графический бэкенд восстановлен", false);
+    return true;
+}
+
+int Application::Run(const LaunchOptions& opts) {
+    PlatformRuntimeInit();
+
+    m_platform = CreatePlatformSystem();
+    Logger::Instance().Initialize(m_platform->DefaultLogPath());
+    VLOG_INFO("=== VerdantCap %s starting (%s) ===",
+              VERDANT_APP_VERSION, m_platform->PlatformDisplayName().c_str());
+
+    const std::string defVidDir = PathToUtf8(m_platform->DefaultVideoDirectory());
+    const std::string defMusDir = PathToUtf8(m_platform->DefaultMusicDirectory());
+    m_config.Load(m_platform->DefaultConfigPath(), defVidDir, defMusDir);
+
+    m_gfx = CreateGraphicsBackend();
+    WindowEventCallbacks wcb{};
+    wcb.onResize = [this](uint32_t w, uint32_t h) {
+        m_pendingResizeW = w;
+        m_pendingResizeH = h;
+    };
+    wcb.onDpiChanged = [this](float dpi) {
+        m_pendingDpi = dpi;
+        m_pendingFontRebuild = true;
+    };
+    wcb.onCloseRequested = [this]() -> bool {
+        if (m_config.minimizeToTrayOnClose) {
+            m_gfx->HideToTray();
+            return false;
+        }
+        return true;
+    };
+
+    if (!m_gfx->Initialize(m_config.windowWidth, m_config.windowHeight, "VerdantCap", std::move(wcb))) {
+        VLOG_ERROR("Failed to initialize graphics backend.");
+        PlatformRuntimeShutdown();
+        return 1;
+    }
+
+    m_gfx->SetTitlebarDragMetrics(m_ui.TitlebarHeightPx(m_gfx->DpiScale()),
+                                  m_ui.TitlebarRightButtonsWidthPx(m_gfx->DpiScale()));
+    m_gpuCaps = m_gfx->ProbeVideoCapabilities();
+
+    if (!InitImGui()) {
+        m_gfx->Shutdown();
+        PlatformRuntimeShutdown();
+        return 1;
+    }
+
+    PlatformCallbacks pcb{};
+    pcb.onHotkey = [this](HotkeyAction act) {
+        switch (act) {
+            case HotkeyAction::ToggleRecord: ToggleRecording(); break;
+            case HotkeyAction::TogglePause:  TogglePause(); break;
+            case HotkeyAction::ToggleMute:   ToggleMicMute(); break;
+        }
+    };
+    pcb.onTrayRestore      = [this]() { m_gfx->Show(); };
+    pcb.onTrayToggleRecord = [this]() { ToggleRecording(); };
+    pcb.onTrayTogglePause  = [this]() { TogglePause(); };
+    pcb.onTrayToggleMute   = [this]() { ToggleMicMute(); };
+    pcb.onTrayOpenDir      = [this]() { OpenOutputFolder(); };
+    pcb.onTrayExit         = [this]() {
+        m_config.minimizeToTrayOnClose = false;
+        m_gfx->RequestClose();
+    };
+    pcb.queryRecordingState = [this](bool& isRec, bool& isPaused, bool& isMuted) {
+        isRec    = m_recorder.IsRecording();
+        isPaused = m_recorder.IsPaused();
+        isMuted  = m_config.micMuted;
+    };
+    m_platform->Initialize(m_gfx.get(), std::move(pcb));
+    m_platform->InitTrayIcon();
+    m_platform->ApplyHotkeys(m_config.hotkeyRecord, m_config.hotkeyPause, m_config.hotkeyMute);
+
+    m_capture = CreateScreenCapture();
+    m_capture->Initialize(m_gfx.get());
+    RefreshCaptureTargets();
+
+    m_audio.Initialize(m_config);
+    ApplyActiveCaptureTarget();
+
+    m_gfx->Show();
+
+    if (opts.selfTest) {
+        int code = RunAutomatedSelfTest(opts);
+        m_recorder.Stop();
+        m_platform->Shutdown();
+        m_audio.Shutdown();
+        m_capture->Shutdown();
+        ShutdownImGui();
+        m_gfx->Shutdown();
+        PlatformRuntimeShutdown();
+        return code;
+    }
+
+    UiActionCallbacks uicb{};
+    uicb.onMinimize        = [this]() { m_gfx->Minimize(); };
+    uicb.onHideToTray      = [this]() { m_gfx->HideToTray(); };
+    uicb.onToggleMaximize  = [this]() { m_gfx->ToggleMaximize(); };
+    uicb.onClose           = [this]() { m_gfx->RequestClose(); };
+    uicb.onStartStopRecord = [this]() { ToggleRecording(); };
+    uicb.onTogglePause     = [this]() { TogglePause(); };
+    uicb.onOpenOutputFolder   = [this]() { OpenOutputFolder(); };
+    uicb.onBrowseOutputFolder = [this]() { BrowseOutputFolder(); };
+    uicb.onRefreshCaptureTargets = [this]() {
+        RefreshCaptureTargets();
+        m_audio.RefreshDevices();
+        ApplyActiveCaptureTarget();
+    };
+    uicb.onCaptureTargetChanged = [this]() { ApplyActiveCaptureTarget(); };
+    uicb.onPortalSelectSource = [this]() {
+        if (m_capture && m_capture->StartInteractivePortalCapture(m_config.captureCursor)) {
+            ShowToast("Источник Wayland подключён", false);
+        } else {
+            ShowToast("Выбор источника Wayland отменён", true);
+        }
+    };
+    uicb.onSelectScreenRegion = [this]() {
+        if (m_capture && !m_monitors.empty()) {
+            int idx = std::clamp(m_config.monitorIndex, 0, static_cast<int>(m_monitors.size()) - 1);
+            if (m_capture->SelectRegionOnMonitor(m_monitors[idx], m_config.region)) {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "Область: %dx%d (%d, %d)",
+                              m_config.region.width, m_config.region.height,
+                              m_config.region.x, m_config.region.y);
+                ShowToast(buf, false);
+            }
+        }
+    };
+    uicb.onAudioConfigChanged = [this]() { m_audio.ApplyConfig(m_config); };
+    uicb.onHotkeysChanged = [this]() {
+        m_platform->ApplyHotkeys(m_config.hotkeyRecord, m_config.hotkeyPause, m_config.hotkeyMute);
+        m_config.Save(m_platform->DefaultConfigPath());
+    };
+    uicb.onModeChanged = [this]() {
+        m_audio.ApplyConfig(m_config);
+        ApplyActiveCaptureTarget();
+    };
+
+    const float clearColor[4] = {
+        EmeraldPalette::BgWindow.x, EmeraldPalette::BgWindow.y,
+        EmeraldPalette::BgWindow.z, 1.0f
+    };
+
+    bool quit = false;
+    auto lastTick = std::chrono::steady_clock::now();
+
+    while (!quit) {
+        m_gfx->PollEvents(quit);
+        if (quit) break;
+        m_platform->Tick();
+
+        if (m_gfx->IsMinimized() || !m_gfx->IsVisible()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            continue;
+        }
+
+        if (m_gfx->IsDeviceLost()) {
+            if (!HandleDeviceLost()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                continue;
+            }
+        }
+
+        if (m_pendingResizeW > 0 && m_pendingResizeH > 0) {
+            m_gfx->Resize(m_pendingResizeW, m_pendingResizeH);
+            m_config.windowWidth  = static_cast<int>(m_pendingResizeW);
+            m_config.windowHeight = static_cast<int>(m_pendingResizeH);
+            m_pendingResizeW = 0;
+            m_pendingResizeH = 0;
+        }
+
+        if (m_pendingFontRebuild) {
+            RebuildFontsForDpi(m_pendingDpi);
+            m_pendingFontRebuild = false;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::chrono::duration<float>(now - lastTick).count();
+        lastTick = now;
+        if (m_toastTimer > 0.0f) {
+            m_toastTimer = std::max(0.0f, m_toastTimer - dt);
+        }
+
+        CapturedFrameView previewFrame{};
+        if (m_capture && m_capture->GetLatestFrame(previewFrame)) {
+            m_gfx->WaitForPreviewFence(previewFrame);
+        }
+
+        if (!m_gfx->BeginFrame(clearColor)) continue;
+
+        m_gfx->NewImGuiFrame();
+        ImGui::NewFrame();
+
+        TelemetrySnapshot tele = m_gfx->QueryTelemetry();
+        RecordingStats rStats  = m_recorder.GetStats();
+
+        UiRenderContext rctx{};
+        rctx.config            = &m_config;
+        rctx.fonts             = &m_fonts;
+        rctx.dpiScale          = m_gfx->DpiScale();
+        rctx.isMaximized       = m_gfx->IsMaximized();
+        rctx.gfx               = m_gfx.get();
+        rctx.platform          = m_platform.get();
+        rctx.gpuCaps           = &m_gpuCaps;
+        rctx.telemetry         = &tele;
+        rctx.capture           = m_capture.get();
+        rctx.audio             = &m_audio;
+        rctx.recStats          = &rStats;
+        rctx.monitors          = &m_monitors;
+        rctx.windows           = &m_windows;
+        rctx.selectedWindowIdx = &m_selectedWindowIdx;
+        rctx.toastMessage      = m_toastMsg;
+        rctx.toastIsError      = m_toastError;
+        rctx.toastAlpha        = std::clamp(m_toastTimer, 0.0f, 1.0f);
+
+        m_ui.Render(rctx, uicb);
+
+        ImGui::Render();
+        m_gfx->RenderImGuiDrawData();
+        m_gfx->EndFrame(true);
+    }
+
+    m_recorder.Stop();
+    m_config.Save(m_platform->DefaultConfigPath());
+    VLOG_INFO("=== VerdantCap exiting cleanly ===");
+
+    m_platform->Shutdown();
+    m_audio.Shutdown();
+    m_capture->Shutdown();
+    ShutdownImGui();
+    m_gfx->Shutdown();
+    PlatformRuntimeShutdown();
+    return 0;
+}
+
+int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
+    VLOG_INFO("[SELF-TEST] Starting cross-platform PAL verification...");
+    std::filesystem::path outDir = opts.testOutputDir.empty()
+        ? (m_platform->ExecutableDirectory() / "selftest_tmp")
+        : opts.testOutputDir;
+    std::filesystem::create_directories(outDir);
+
+    const float clearColor[4] = {
+        EmeraldPalette::BgWindow.x, EmeraldPalette::BgWindow.y,
+        EmeraldPalette::BgWindow.z, 1.0f
+    };
+
+    auto renderFramesAndShot = [&](AppMode mode, const char* bmpName) {
+        m_config.activeMode = mode;
+        m_audio.ApplyConfig(m_config);
+        ApplyActiveCaptureTarget();
+
+        UiActionCallbacks dummyCb{};
+        for (int f = 0; f < 20; ++f) {
+            bool q = false;
+            m_gfx->PollEvents(q);
+            CapturedFrameView pf{};
+            if (m_capture && m_capture->GetLatestFrame(pf)) {
+                m_gfx->WaitForPreviewFence(pf);
+            }
+            if (m_gfx->BeginFrame(clearColor)) {
+                m_gfx->NewImGuiFrame();
+                ImGui::NewFrame();
+
+                TelemetrySnapshot tele = m_gfx->QueryTelemetry();
+                RecordingStats rStats  = m_recorder.GetStats();
+                UiRenderContext rctx{};
+                rctx.config            = &m_config;
+                rctx.fonts             = &m_fonts;
+                rctx.dpiScale          = m_gfx->DpiScale();
+                rctx.gfx               = m_gfx.get();
+                rctx.platform          = m_platform.get();
+                rctx.gpuCaps           = &m_gpuCaps;
+                rctx.telemetry         = &tele;
+                rctx.capture           = m_capture.get();
+                rctx.audio             = &m_audio;
+                rctx.recStats          = &rStats;
+                rctx.monitors          = &m_monitors;
+                rctx.windows           = &m_windows;
+                rctx.selectedWindowIdx = &m_selectedWindowIdx;
+
+                m_ui.Render(rctx, dummyCb);
+                ImGui::Render();
+                m_gfx->RenderImGuiDrawData();
+                m_gfx->EndFrame(true);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+        auto bmpPath = outDir / bmpName;
+        bool saved = m_gfx->SaveBackbufferBmp(bmpPath);
+        VLOG_INFO("[SELF-TEST] Screenshot %s: %s", PathToUtf8(bmpPath).c_str(), saved ? "OK" : "FAIL");
+    };
+
+    renderFramesAndShot(AppMode::Screen,      "ui_screen.bmp");
+    renderFramesAndShot(AppMode::Voice,       "ui_voice.bmp");
+    renderFramesAndShot(AppMode::DiscordCall, "ui_discord.bmp");
+    renderFramesAndShot(AppMode::Settings,    "ui_settings.bmp");
+
+    int failures = 0;
+
+    // Audio encoder checks (WAV, FLAC, AAC)
+    {
+        std::vector<float> sine(48000 * 2);
+        for (int i = 0; i < 48000; ++i) {
+            float v = 0.25f * std::sin(2.0f * 3.1415926f * 440.0f * static_cast<float>(i) / 48000.0f);
+            sine[i * 2 + 0] = v;
+            sine[i * 2 + 1] = v * 0.7f;
+        }
+        VoiceFormat fmts[3] = { VoiceFormat::WAV, VoiceFormat::FLAC, VoiceFormat::AAC };
+        const char* names[3] = { "test_tone.wav", "test_tone.flac", "test_tone.m4a" };
+        for (int k = 0; k < 3; ++k) {
+            AudioFileEncoder enc;
+            auto p = outDir / names[k];
+            bool ok = enc.Open(p, fmts[k], 48000, 2, 192);
+            if (ok) {
+                for (int blk = 0; blk < 100; ++blk) {
+                    ok = ok && enc.WriteFloatBlock(sine.data() + blk * 480 * 2, 480, blk * 100000LL);
+                }
+                enc.Close();
+            }
+            uint64_t fsz = std::filesystem::exists(p) ? std::filesystem::file_size(p) : 0;
+            VLOG_INFO("[SELF-TEST] Audio %s: ok=%d size=%llu bytes",
+                      names[k], ok ? 1 : 0, static_cast<unsigned long long>(fsz));
+            if (!ok || fsz < 1024) ++failures;
+        }
+    }
+
+    // Video capture + GPU NV12 compute + Hardware MP4 & MKV checks
+    if (!m_capture->SupportsInteractivePortal()) {
+        m_config.activeMode       = AppMode::Screen;
+        m_config.captureSource    = CaptureSourceType::Monitor;
+        m_config.outputDirectory  = PathToUtf8(outDir);
+        m_config.targetFps        = 60;
+        m_config.videoBitrateMbps = 10;
+        m_config.videoCodec       = VideoCodec::H264;
+        ApplyActiveCaptureTarget();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+        VideoContainer containers[2] = { VideoContainer::MP4, VideoContainer::MKV };
+        for (int c = 0; c < 2; ++c) {
+            m_config.videoContainer = containers[c];
+            bool started = m_recorder.Start(m_config, m_gfx.get(), m_capture.get(), &m_audio);
+            if (started) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1400));
+                m_recorder.Pause();
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                m_recorder.Resume();
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                RecordingStats st = m_recorder.GetStats();
+                m_recorder.Stop();
+
+                auto outPath = Utf8ToPath(st.lastOutputPath);
+                uint64_t fsz = std::filesystem::exists(outPath) ? std::filesystem::file_size(outPath) : 0;
+                VLOG_INFO("[SELF-TEST] Video %s: frames=%llu fps=%.1f dropped=%llu size=%llu bytes encoder=%s",
+                          c == 0 ? "MP4" : "MKV",
+                          static_cast<unsigned long long>(st.encodedFrames),
+                          st.encodedFps,
+                          static_cast<unsigned long long>(st.droppedFrames),
+                          static_cast<unsigned long long>(fsz),
+                          st.activeEncoder.c_str());
+                if (st.encodedFrames < 20 || fsz < 8192) ++failures;
+            } else {
+                VLOG_ERROR("[SELF-TEST] Video %s failed to start: %s",
+                           c == 0 ? "MP4" : "MKV", m_recorder.GetStats().lastError.c_str());
+                ++failures;
+            }
+        }
+    }
+
+    VLOG_INFO("[SELF-TEST] Completed with %d failures.", failures);
+    return failures == 0 ? 0 : 2;
+}
+
+} // namespace verdant

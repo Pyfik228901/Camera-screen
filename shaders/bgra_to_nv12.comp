@@ -1,0 +1,63 @@
+#version 450
+
+// VerdantCap Vulkan Compute Shader: GPU Zero-Copy Crop + Bilinear Scale + BGRA/RGBA -> NV12
+// Color Space: ITU-R BT.709 Studio Range (Y: 16..235, UV: 16..240)
+// Each invocation outputs one 2x2 luma block and one 2x2 box-filtered 4:2:0 chroma sample.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform ConvertParams {
+    vec2 uvOffset;   // Normalized top-left of crop rectangle
+    vec2 uvScale;    // Normalized width/height of crop rectangle
+    uint dstWidth;   // Even output width
+    uint dstHeight;  // Even output height
+    uint swapRB;     // 0 if sampler delivers RGB directly (VK_FORMAT_B8G8R8A8_UNORM), 1 if manual R/B swap needed
+    uint pad0;
+} params;
+
+layout(set = 0, binding = 0) uniform sampler2D SrcTexture;
+layout(set = 0, binding = 1, r8)  writeonly uniform image2D OutY;
+layout(set = 0, binding = 2, rg8) writeonly uniform image2D OutUV;
+
+float ComputeY(vec3 rgb) {
+    return clamp(0.0627451 + dot(rgb, vec3(0.1825859, 0.6142306, 0.0620071)), 0.0, 1.0);
+}
+
+vec2 ComputeUV(vec3 rgb) {
+    float u = 0.5019608 + dot(rgb, vec3(-0.1006437, -0.3385720,  0.4392157));
+    float v = 0.5019608 + dot(rgb, vec3( 0.4392157, -0.3989422, -0.0402735));
+    return clamp(vec2(u, v), 0.0, 1.0);
+}
+
+vec3 SampleRgb(vec2 uv) {
+    vec3 c = textureLod(SrcTexture, uv, 0.0).rgb;
+    return (params.swapRB != 0u) ? c.bgr : c;
+}
+
+void main() {
+    uint x2 = gl_GlobalInvocationID.x * 2u;
+    uint y2 = gl_GlobalInvocationID.y * 2u;
+    if (x2 >= params.dstWidth || y2 >= params.dstHeight) {
+        return;
+    }
+
+    vec2 invDst = vec2(1.0 / float(params.dstWidth), 1.0 / float(params.dstHeight));
+
+    vec2 uv00 = params.uvOffset + (vec2(float(x2) + 0.5, float(y2) + 0.5) * invDst) * params.uvScale;
+    vec2 uv10 = params.uvOffset + (vec2(float(x2) + 1.5, float(y2) + 0.5) * invDst) * params.uvScale;
+    vec2 uv01 = params.uvOffset + (vec2(float(x2) + 0.5, float(y2) + 1.5) * invDst) * params.uvScale;
+    vec2 uv11 = params.uvOffset + (vec2(float(x2) + 1.5, float(y2) + 1.5) * invDst) * params.uvScale;
+
+    vec3 c00 = SampleRgb(uv00);
+    vec3 c10 = SampleRgb(uv10);
+    vec3 c01 = SampleRgb(uv01);
+    vec3 c11 = SampleRgb(uv11);
+
+    imageStore(OutY, ivec2(int(x2),      int(y2)),      vec4(ComputeY(c00), 0.0, 0.0, 1.0));
+    imageStore(OutY, ivec2(int(x2 + 1u), int(y2)),      vec4(ComputeY(c10), 0.0, 0.0, 1.0));
+    imageStore(OutY, ivec2(int(x2),      int(y2 + 1u)), vec4(ComputeY(c01), 0.0, 0.0, 1.0));
+    imageStore(OutY, ivec2(int(x2 + 1u), int(y2 + 1u)), vec4(ComputeY(c11), 0.0, 0.0, 1.0));
+
+    vec3 avgRgb = 0.25 * (c00 + c10 + c01 + c11);
+    imageStore(OutUV, ivec2(gl_GlobalInvocationID.xy), vec4(ComputeUV(avgRgb), 0.0, 1.0));
+}
