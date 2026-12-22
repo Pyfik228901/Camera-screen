@@ -2,12 +2,14 @@
 #include "platform/windows/WinCompat.h"
 #include "platform/windows/WinGraphicsBackend.h"
 
+#include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 WinPlatformSystem::~WinPlatformSystem() {
     Shutdown();
@@ -83,10 +85,22 @@ std::filesystem::path WinPlatformSystem::DefaultConfigPath() const {
 
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)) && p) {
-        std::filesystem::path dir = std::filesystem::path(p) / "VerdantCap";
+        std::filesystem::path roamingRoot(p);
         CoTaskMemFree(p);
+        std::filesystem::path dir = roamingRoot / "Camera-Screen";
+        std::filesystem::path newCfg = dir / "config.json";
         std::filesystem::create_directories(dir, ec);
-        if (!ec) return dir / "config.json";
+        if (!ec) {
+            // Soft migration from legacy VerdantCap config if present
+            if (!std::filesystem::exists(newCfg, ec)) {
+                std::filesystem::path legacyCfg = roamingRoot / "VerdantCap" / "config.json";
+                if (std::filesystem::exists(legacyCfg, ec)) {
+                    std::filesystem::copy_file(legacyCfg, newCfg,
+                                               std::filesystem::copy_options::skip_existing, ec);
+                }
+            }
+            return newCfg;
+        }
     }
     return portable;
 }
@@ -95,7 +109,7 @@ std::filesystem::path WinPlatformSystem::DefaultVideoDirectory() const {
     PWSTR p = nullptr;
     std::filesystem::path result;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &p)) && p) {
-        result = std::filesystem::path(p) / "VerdantCap";
+        result = std::filesystem::path(p) / "Camera-Screen";
         CoTaskMemFree(p);
     } else {
         result = ExecutableDirectory() / "Recordings";
@@ -111,13 +125,13 @@ std::filesystem::path WinPlatformSystem::DefaultMusicDirectory() const {
 std::filesystem::path WinPlatformSystem::DefaultLogPath() const {
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)) && p) {
-        std::filesystem::path dir = std::filesystem::path(p) / "VerdantCap";
+        std::filesystem::path dir = std::filesystem::path(p) / "Camera-Screen";
         CoTaskMemFree(p);
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        if (!ec) return dir / "verdantcap.log";
+        if (!ec) return dir / "camera-screen.log";
     }
-    return ExecutableDirectory() / "verdantcap.log";
+    return ExecutableDirectory() / "camera-screen.log";
 }
 
 void WinPlatformSystem::OpenDirectoryInFileManager(const std::filesystem::path& dir) {
@@ -152,4 +166,73 @@ bool WinPlatformSystem::BrowseForFolder(const std::string& titleUtf8, std::strin
     return false;
 }
 
-} // namespace verdant
+bool WinPlatformSystem::BrowseForImageFile(const std::string& titleUtf8, std::string& outFileUtf8) {
+    Microsoft::WRL::ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) || !dlg) {
+        return false;
+    }
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+
+    static const COMDLG_FILTERSPEC kFilters[] = {
+        { L"Изображения (*.png;*.jpg;*.jpeg;*.webp)", L"*.png;*.jpg;*.jpeg;*.webp" },
+        { L"Все файлы (*.*)", L"*.*" }
+    };
+    dlg->SetFileTypes(2, kFilters);
+    dlg->SetFileTypeIndex(1);
+
+    std::wstring titleW = Utf8ToWide(titleUtf8);
+    dlg->SetTitle(titleW.c_str());
+
+    HWND owner = m_winGfx ? m_winGfx->Window().Handle() : nullptr;
+    if (SUCCEEDED(dlg->Show(owner))) {
+        Microsoft::WRL::ComPtr<IShellItem> item;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR pathW = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pathW)) && pathW) {
+                outFileUtf8 = WideToUtf8(pathW);
+                CoTaskMemFree(pathW);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void WinPlatformSystem::PlayPcmSoundAsync(const int16_t* stereoPcm, size_t frameCount, uint32_t sampleRate) {
+    if (!stereoPcm || frameCount == 0 || sampleRate == 0) return;
+
+    const uint32_t dataBytes = static_cast<uint32_t>(frameCount * 2 * sizeof(int16_t));
+    const uint32_t riffSize  = 36u + dataBytes;
+    const uint16_t audioFmt  = 1;
+    const uint16_t channels  = 2;
+    const uint32_t byteRate  = sampleRate * channels * 2u;
+    const uint16_t blockAlign = channels * 2u;
+    const uint16_t bitsPerSample = 16;
+
+    std::lock_guard<std::mutex> lock(m_soundMutex);
+    m_soundBufSlot ^= 1;
+    auto& buf = m_soundWavBuf[m_soundBufSlot];
+    buf.resize(44u + dataBytes);
+
+    uint8_t* p = buf.data();
+    std::memcpy(p + 0,  "RIFF", 4);
+    std::memcpy(p + 4,  &riffSize, 4);
+    std::memcpy(p + 8,  "WAVEfmt ", 8);
+    uint32_t fmtSz = 16;
+    std::memcpy(p + 16, &fmtSz, 4);
+    std::memcpy(p + 20, &audioFmt, 2);
+    std::memcpy(p + 22, &channels, 2);
+    std::memcpy(p + 24, &sampleRate, 4);
+    std::memcpy(p + 28, &byteRate, 4);
+    std::memcpy(p + 32, &blockAlign, 2);
+    std::memcpy(p + 34, &bitsPerSample, 2);
+    std::memcpy(p + 36, "data", 4);
+    std::memcpy(p + 40, &dataBytes, 4);
+    std::memcpy(p + 44, stereoPcm, dataBytes);
+
+    PlaySoundW(reinterpret_cast<LPCWSTR>(buf.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+} // namespace camscreen

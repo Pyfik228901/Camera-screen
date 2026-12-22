@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioEngine.h"
+#include "audio/ui_sounds.h"
 #include "core/Config.h"
 #include "encoder/RecordingSession.h"
 #include "platform/IGraphicsBackend.h"
@@ -14,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct LaunchOptions {
     bool selfTest = false;
@@ -41,6 +42,8 @@ private:
     void ToggleMicMute();
     void OpenOutputFolder();
     void BrowseOutputFolder();
+    void BrowseBackgroundImage();
+    void SyncUiSoundSettings();
     void ShowToast(const std::string& msg, bool isError = false);
 
     bool HandleDeviceLost();
@@ -53,6 +56,7 @@ private:
 
     GpuVideoCapabilities m_gpuCaps;
     AudioEngine          m_audio;
+    UiSoundEngine        m_uiSounds;
     RecordingSession     m_recorder;
 
     UiFonts m_fonts;
@@ -73,4 +77,4 @@ private:
     uint32_t m_pendingResizeH = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -113,7 +113,7 @@ bool ColorConverter::Initialize(D3D12Context* d3d12, ID3D11Device* d3d11Device,
     // Shared D3D12 <-> D3D11 fence for zero-stall GPU handoff
     hr = dev->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_d3d12Fence));
     if (FAILED(hr)) {
-        VLOG_ERROR("ColorConverter: CreateFence(SHARED) failed: 0x%08lX", hr);
+        CSLOG_ERROR("ColorConverter: CreateFence(SHARED) failed: 0x%08lX", hr);
         return false;
     }
 
@@ -124,7 +124,7 @@ bool ColorConverter::Initialize(D3D12Context* d3d12, ID3D11Device* d3d11Device,
         if (SUCCEEDED(d3d11Device->QueryInterface(IID_PPV_ARGS(&d3d11Dev5)))) {
             hr = d3d11Dev5->OpenSharedFence(sharedFenceHandle, IID_PPV_ARGS(&m_d3d11Fence));
             if (FAILED(hr)) {
-                VLOG_WARN("ColorConverter: OpenSharedFence failed (0x%08lX); falling back to CPU sync.", hr);
+                CSLOG_WARN("ColorConverter: OpenSharedFence failed (0x%08lX); falling back to CPU sync.", hr);
             }
         }
         CloseHandle(sharedFenceHandle);
@@ -138,7 +138,7 @@ bool ColorConverter::Initialize(D3D12Context* d3d12, ID3D11Device* d3d11Device,
         return false;
     }
 
-    VLOG_INFO("D3D12 Compute BGRA->NV12 pipeline ready (%ux%u, shared NV12=%s)",
+    CSLOG_INFO("D3D12 Compute BGRA->NV12 pipeline ready (%ux%u, shared NV12=%s)",
               m_dstWidth, m_dstHeight, m_d3d11Nv12Tex ? "YES" : "NO");
     return true;
 }
@@ -153,7 +153,7 @@ bool ColorConverter::CompilePipeline(ID3D12Device* device) {
         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &csBlob, &errBlob);
 
     if (FAILED(hr)) {
-        VLOG_WARN("Shader file not found at executable dir; compiling embedded BGRA->NV12 HLSL.");
+        CSLOG_WARN("Shader file not found at executable dir; compiling embedded BGRA->NV12 HLSL.");
         hr = D3DCompile(
             kFallbackShaderSource, std::strlen(kFallbackShaderSource),
             "bgra_to_nv12.hlsl", nullptr, nullptr, "CSMain", "cs_5_0",
@@ -162,7 +162,7 @@ bool ColorConverter::CompilePipeline(ID3D12Device* device) {
 
     if (FAILED(hr)) {
         const char* msg = errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "unknown";
-        VLOG_ERROR("Failed to compile bgra_to_nv12.hlsl: %s", msg);
+        CSLOG_ERROR("Failed to compile bgra_to_nv12.hlsl: %s", msg);
         return false;
     }
 
@@ -218,7 +218,7 @@ bool ColorConverter::CompilePipeline(ID3D12Device* device) {
     ComPtr<ID3DBlob> sigBlob;
     hr = D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &sigBlob, &errBlob);
     if (FAILED(hr)) {
-        VLOG_ERROR("D3D12SerializeRootSignature failed: 0x%08lX", hr);
+        CSLOG_ERROR("D3D12SerializeRootSignature failed: 0x%08lX", hr);
         return false;
     }
 
@@ -233,7 +233,7 @@ bool ColorConverter::CompilePipeline(ID3D12Device* device) {
 
     hr = device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&m_pso));
     if (FAILED(hr)) {
-        VLOG_ERROR("CreateComputePipelineState failed: 0x%08lX", hr);
+        CSLOG_ERROR("CreateComputePipelineState failed: 0x%08lX", hr);
         return false;
     }
     return true;
@@ -311,7 +311,7 @@ bool ColorConverter::AllocateTextures(ID3D12Device* d3d12Dev, ID3D11Device* d3d1
         hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex);
     }
     if (FAILED(hr)) {
-        VLOG_ERROR("ColorConverter: Failed to create shared D3D11 NV12 texture: 0x%08lX", hr);
+        CSLOG_ERROR("ColorConverter: Failed to create shared D3D11 NV12 texture: 0x%08lX", hr);
         return false;
     }
 
@@ -323,14 +323,14 @@ bool ColorConverter::AllocateTextures(ID3D12Device* d3d12Dev, ID3D11Device* d3d1
     hr = dxgiRes->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
                                      nullptr, &sharedTexHandle);
     if (FAILED(hr) || !sharedTexHandle) {
-        VLOG_ERROR("ColorConverter: CreateSharedHandle for NV12 failed: 0x%08lX", hr);
+        CSLOG_ERROR("ColorConverter: CreateSharedHandle for NV12 failed: 0x%08lX", hr);
         return false;
     }
 
     hr = d3d12Dev->OpenSharedHandle(sharedTexHandle, IID_PPV_ARGS(&m_d3d12Nv12Tex));
     CloseHandle(sharedTexHandle);
     if (FAILED(hr)) {
-        VLOG_ERROR("ColorConverter: D3D12 OpenSharedHandle for NV12 failed: 0x%08lX", hr);
+        CSLOG_ERROR("ColorConverter: D3D12 OpenSharedHandle for NV12 failed: 0x%08lX", hr);
         return false;
     }
 
@@ -512,4 +512,4 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
     return true;
 }
 
-} // namespace verdant
+} // namespace camscreen

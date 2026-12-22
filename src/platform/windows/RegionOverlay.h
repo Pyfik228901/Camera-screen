@@ -3,7 +3,7 @@
 #include "core/Config.h"
 #include "platform/windows/WinCompat.h"
 
-namespace verdant {
+namespace camscreen {
 
 // Interactive translucent fullscreen overlay for selecting a screen capture region on a monitor.
 class RegionOverlay {
@@ -16,4 +16,4 @@ public:
                                       CaptureRegion& outRegion);
 };
 
-} // namespace verdant
+} // namespace camscreen

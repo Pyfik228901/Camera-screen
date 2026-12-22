@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 LinuxScreenCapture::~LinuxScreenCapture() {
     Shutdown();
@@ -21,7 +21,7 @@ bool LinuxScreenCapture::Initialize(IGraphicsBackend* gfx) {
     m_isWayland = (waylandDisp && waylandDisp[0] != '\0') ||
                   (sessType && std::strcmp(sessType, "wayland") == 0);
 
-    VLOG_INFO("LinuxScreenCapture initialized (session=%s)", m_isWayland ? "Wayland" : "X11");
+    CSLOG_INFO("LinuxScreenCapture initialized (session=%s)", m_isWayland ? "Wayland" : "X11");
     return true;
 }
 
@@ -156,4 +156,4 @@ std::string LinuxScreenCapture::ActiveBackendName() const {
     return "Не активно";
 }
 
-} // namespace verdant
+} // namespace camscreen

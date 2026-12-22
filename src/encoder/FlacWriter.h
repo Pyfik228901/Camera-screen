@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 // RFC 9639 compliant native lossless streaming FLAC encoder (16-bit stereo 48kHz).
 // Implements adaptive FIXED LPC prediction (orders 0..4), Rice residual coding,
@@ -54,4 +54,4 @@ private:
     Md5State m_md5;
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 enum class LogLevel : uint8_t {
     Debug = 0,
@@ -46,9 +46,9 @@ private:
     static constexpr size_t kMaxRecent = 512;
 };
 
-#define VLOG_DEBUG(...) ::verdant::Logger::Instance().Logf(::verdant::LogLevel::Debug, __VA_ARGS__)
-#define VLOG_INFO(...)  ::verdant::Logger::Instance().Logf(::verdant::LogLevel::Info,  __VA_ARGS__)
-#define VLOG_WARN(...)  ::verdant::Logger::Instance().Logf(::verdant::LogLevel::Warn,  __VA_ARGS__)
-#define VLOG_ERROR(...) ::verdant::Logger::Instance().Logf(::verdant::LogLevel::Error, __VA_ARGS__)
+#define CSLOG_DEBUG(...) ::camscreen::Logger::Instance().Logf(::camscreen::LogLevel::Debug, __VA_ARGS__)
+#define CSLOG_INFO(...)  ::camscreen::Logger::Instance().Logf(::camscreen::LogLevel::Info,  __VA_ARGS__)
+#define CSLOG_WARN(...)  ::camscreen::Logger::Instance().Logf(::camscreen::LogLevel::Warn,  __VA_ARGS__)
+#define CSLOG_ERROR(...) ::camscreen::Logger::Instance().Logf(::camscreen::LogLevel::Error, __VA_ARGS__)
 
-} // namespace verdant
+} // namespace camscreen

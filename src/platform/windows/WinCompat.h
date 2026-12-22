@@ -36,7 +36,7 @@
 #define DWMWA_BORDER_COLOR 34
 #endif
 
-constexpr DWORD kVerdantDwmCornerRound = 2;
+constexpr DWORD kCsDwmCornerRound = 2;
 
 #ifndef DWMWA_CLOAKED
 #define DWMWA_CLOAKED 14
@@ -46,11 +46,11 @@ constexpr DWORD kVerdantDwmCornerRound = 2;
 #if defined(__has_include)
 #if __has_include(<audioclientactivationparams.h>)
 #include <audioclientactivationparams.h>
-#define VERDANT_HAS_SDK_PROCESS_LOOPBACK 1
+#define CS_HAS_SDK_PROCESS_LOOPBACK 1
 #endif
 #endif
 
-#ifndef VERDANT_HAS_SDK_PROCESS_LOOPBACK
+#ifndef CS_HAS_SDK_PROCESS_LOOPBACK
 #ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
 #define VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK L"VAD\\Process_Loopback"
 #endif
@@ -82,11 +82,11 @@ typedef struct AUDIOCLIENT_ACTIVATION_PARAMS {
 #if defined(__has_include)
 #if __has_include(<windows.graphics.directx.direct3d11.interop.h>)
 #include <windows.graphics.directx.direct3d11.interop.h>
-#define VERDANT_HAS_SDK_D3D11_INTEROP 1
+#define CS_HAS_SDK_D3D11_INTEROP 1
 #endif
 #endif
 
-#ifndef VERDANT_HAS_SDK_D3D11_INTEROP
+#ifndef CS_HAS_SDK_D3D11_INTEROP
 namespace Windows::Graphics::DirectX::Direct3D11 {
 
 // {A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1}
@@ -105,7 +105,7 @@ __CRT_UUID_DECL(Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAc
 #endif
 
 // Helper to resolve CreateDirect3D11DeviceFromDXGIDevice dynamically from d3d11.dll
-inline HRESULT VerdantCreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice* dxgiDevice, IInspectable** graphicsDevice) {
+inline HRESULT CsCreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice* dxgiDevice, IInspectable** graphicsDevice) {
     using Fn = HRESULT(WINAPI*)(IDXGIDevice*, IInspectable**);
     static Fn fn = []() -> Fn {
         HMODULE mod = GetModuleHandleW(L"d3d11.dll");
@@ -122,7 +122,7 @@ inline HRESULT VerdantCreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice* dxgiDevi
 
 // Helper for UTF-8 <-> UTF-16 conversions (safe, bounds-checked)
 
-namespace verdant {
+namespace camscreen {
 
 inline std::wstring Utf8ToWide(std::string_view utf8) {
     if (utf8.empty()) return {};
@@ -151,4 +151,4 @@ inline std::wstring GetExecutableDirectory() {
     return (pos != std::wstring::npos) ? s.substr(0, pos) : L".";
 }
 
-} // namespace verdant
+} // namespace camscreen

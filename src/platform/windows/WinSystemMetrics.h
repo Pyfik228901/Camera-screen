@@ -7,7 +7,7 @@
 
 struct IDXGIAdapter3;
 
-namespace verdant {
+namespace camscreen {
 
 // Samples real GPU utilization via Windows PDH GPU Engine counters, DXGI VRAM telemetry,
 // and process CPU usage on a low-priority background thread (zero UI stall).
@@ -34,4 +34,4 @@ private:
     std::atomic<uint64_t> m_vramBudgetMB{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

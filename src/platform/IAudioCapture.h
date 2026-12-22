@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 // Abstract microphone / system loopback stream outputting canonical 48000 Hz stereo float32.
 class IAudioStreamCapture {
@@ -40,6 +40,7 @@ public:
     virtual ~IProcessAudioCapture() = default;
 
     virtual bool Start(uint32_t targetPid = 0, bool allowSystemFallback = true) = 0;
+    virtual void SetTargetProcessHint(const std::string& processName) { (void)processName; }
     virtual void Stop() = 0;
 
     virtual bool IsRunning() const = 0;
@@ -52,4 +53,4 @@ public:
     virtual void ClearBuffer() = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

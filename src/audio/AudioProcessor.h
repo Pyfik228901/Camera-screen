@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace verdant {
+namespace camscreen {
 
 struct AudioMeterState {
     float rmsDb      = -96.0f;
@@ -71,4 +71,4 @@ private:
     size_t m_binAccumSamples = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

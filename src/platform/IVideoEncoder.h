@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 class IGraphicsBackend;
 class IScreenCapture;
@@ -47,4 +47,4 @@ public:
     virtual uint64_t BytesWritten() const = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

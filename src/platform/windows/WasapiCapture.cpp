@@ -8,7 +8,7 @@
 #include <chrono>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -121,26 +121,41 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
     DWORD taskIndex = 0;
     HANDLE mmcssHandle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
 
+    auto interruptibleSleep = [this](int totalMs) {
+        for (int t = 0; t < totalMs && m_running.load(std::memory_order_acquire); t += 50) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(50, totalMs - t)));
+        }
+    };
+
     while (m_running.load(std::memory_order_acquire)) {
         ComPtr<IMMDeviceEnumerator> enumerator;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                     IID_PPV_ARGS(&enumerator))) || !enumerator) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
         }
 
+        const EDataFlow flow = loopback ? eRender : eCapture;
         ComPtr<IMMDevice> device;
         if (!deviceId.empty()) {
             std::wstring idW = Utf8ToWide(deviceId);
             enumerator->GetDevice(idW.c_str(), &device);
         }
         if (!device) {
-            const EDataFlow flow = loopback ? eRender : eCapture;
             enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device);
         }
         if (!device) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
+        }
+
+        std::string openedDeviceId;
+        {
+            LPWSTR idW = nullptr;
+            if (SUCCEEDED(device->GetId(&idW)) && idW) {
+                openedDeviceId = WideToUtf8(idW);
+                CoTaskMemFree(idW);
+            }
         }
 
         {
@@ -151,7 +166,7 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
         ComPtr<IAudioClient> audioClient;
         HRESULT hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &audioClient);
         if (FAILED(hr) || !audioClient) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
         }
 
@@ -174,7 +189,7 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
                                          reinterpret_cast<const WAVEFORMATEX*>(&wf), nullptr);
         }
         if (FAILED(hr)) {
-            VLOG_WARN("WASAPI Initialize failed (%s, loopback=%d): 0x%08lX",
+            CSLOG_WARN("WASAPI Initialize failed (%s, loopback=%d): 0x%08lX",
                       m_activeDeviceName.c_str(), loopback ? 1 : 0, hr);
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             continue;
@@ -205,17 +220,40 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
             continue;
         }
 
-        VLOG_INFO("WASAPI %s started: %s (48000 Hz stereo float32)",
+        CSLOG_INFO("WASAPI %s started: %s (48000 Hz stereo float32)",
                   loopback ? "Loopback" : "Mic", m_activeDeviceName.c_str());
 
         std::vector<float> silenceBuf(4800 * kCanonicalChannels, 0.0f);
         bool deviceLost = false;
+        auto lastDefaultCheck = std::chrono::steady_clock::now();
 
         while (m_running.load(std::memory_order_acquire) && !deviceLost) {
             if (sampleEvent) {
                 WaitForSingleObject(sampleEvent, 20);
             } else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+
+            // Detect OS default device switches when tracking the system default endpoint
+            if (deviceId.empty() && !openedDeviceId.empty()) {
+                auto now = std::chrono::steady_clock::now();
+                if (now - lastDefaultCheck >= std::chrono::milliseconds(1000)) {
+                    lastDefaultCheck = now;
+                    ComPtr<IMMDevice> curDef;
+                    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(flow, eConsole, &curDef)) && curDef) {
+                        LPWSTR curIdW = nullptr;
+                        if (SUCCEEDED(curDef->GetId(&curIdW)) && curIdW) {
+                            const std::string curId = WideToUtf8(curIdW);
+                            CoTaskMemFree(curIdW);
+                            if (curId != openedDeviceId) {
+                                CSLOG_INFO("WASAPI default %s device changed; reconnecting...",
+                                           loopback ? "output" : "input");
+                                deviceLost = true;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
 
             UINT32 packetLength = 0;
@@ -260,7 +298,7 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
         if (sampleEvent) CloseHandle(sampleEvent);
 
         if (deviceLost && m_running.load(std::memory_order_acquire)) {
-            VLOG_WARN("WASAPI device invalidated (%s); reconnecting...", m_activeDeviceName.c_str());
+            CSLOG_WARN("WASAPI device invalidated (%s); reconnecting...", m_activeDeviceName.c_str());
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
     }
@@ -269,4 +307,4 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
     CoUninitialize();
 }
 
-} // namespace verdant
+} // namespace camscreen

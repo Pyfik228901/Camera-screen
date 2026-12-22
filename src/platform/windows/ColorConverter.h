@@ -5,7 +5,7 @@
 #include <wrl/client.h>
 #include <cstdint>
 
-namespace verdant {
+namespace camscreen {
 
 class D3D12Context;
 
@@ -73,4 +73,4 @@ private:
     uint64_t m_fenceVal = 1;
 };
 
-} // namespace verdant
+} // namespace camscreen

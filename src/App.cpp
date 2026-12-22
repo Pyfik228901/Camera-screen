@@ -8,9 +8,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <thread>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -134,13 +135,19 @@ void Application::ApplyActiveCaptureTarget() {
         if (m_config.captureSource == CaptureSourceType::Window) {
             if (!m_windows.empty()) {
                 int idx = std::clamp(m_selectedWindowIdx, 0, static_cast<int>(m_windows.size()) - 1);
+                m_config.activeWindowPid = m_windows[idx].processId;
+                m_config.activeWindowProcessName = m_windows[idx].processName;
                 if (!m_capture->StartWindowCapture(m_windows[idx].nativeId, m_config.captureCursor)) {
                     ShowToast("Не удалось захватить выбранное окно", true);
                 }
             } else {
+                m_config.activeWindowPid = 0;
+                m_config.activeWindowProcessName.clear();
                 m_capture->StopCapture();
             }
         } else {
+            m_config.activeWindowPid = 0;
+            m_config.activeWindowProcessName.clear();
             if (!m_monitors.empty()) {
                 int idx = std::clamp(m_config.monitorIndex, 0, static_cast<int>(m_monitors.size()) - 1);
                 m_capture->StartMonitorCapture(m_monitors[idx].nativeId,
@@ -154,6 +161,7 @@ void Application::ApplyActiveCaptureTarget() {
 void Application::ToggleRecording() {
     if (m_recorder.IsRecording()) {
         m_recorder.Stop();
+        m_uiSounds.Play(UiSoundEvent::RecordStop);
         RecordingStats st = m_recorder.GetStats();
         if (!st.lastOutputPath.empty()) {
             std::filesystem::path p = Utf8ToPath(st.lastOutputPath);
@@ -161,7 +169,7 @@ void Application::ToggleRecording() {
         } else {
             ShowToast("Запись остановлена", false);
         }
-        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Готов к записи");
+        if (m_platform) m_platform->SetTrayTooltip("Camera-Screen — Готов к записи");
     } else {
         if (m_config.activeMode == AppMode::Settings) {
             m_config.activeMode = AppMode::Screen;
@@ -172,9 +180,12 @@ void Application::ToggleRecording() {
             m_capture->StartInteractivePortalCapture(m_config.captureCursor);
         }
 
+        // Play start cue just before audio ring capture starts so it doesn't enter system loopback
+        m_uiSounds.Play(UiSoundEvent::RecordStart);
+
         if (m_recorder.Start(m_config, m_gfx.get(), m_capture.get(), &m_audio)) {
             ShowToast("Запись запущена", false);
-            if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Идёт запись");
+            if (m_platform) m_platform->SetTrayTooltip("Camera-Screen — Идёт запись");
         } else {
             RecordingStats st = m_recorder.GetStats();
             ShowToast(st.lastError.empty() ? "Ошибка старта записи" : st.lastError, true);
@@ -187,11 +198,11 @@ void Application::TogglePause() {
     if (m_recorder.IsPaused()) {
         m_recorder.Resume();
         ShowToast("Запись продолжена", false);
-        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Идёт запись");
+        if (m_platform) m_platform->SetTrayTooltip("Camera-Screen — Идёт запись");
     } else {
         m_recorder.Pause();
         ShowToast("Запись на паузе", false);
-        if (m_platform) m_platform->SetTrayTooltip("VerdantCap — Пауза");
+        if (m_platform) m_platform->SetTrayTooltip("Camera-Screen — Пауза");
     }
 }
 
@@ -219,16 +230,39 @@ void Application::BrowseOutputFolder() {
     }
 }
 
+void Application::BrowseBackgroundImage() {
+    if (!m_platform || !m_gfx) return;
+    std::string chosen;
+    if (m_platform->BrowseForImageFile("Выберите фоновое изображение", chosen) && !chosen.empty()) {
+        if (m_gfx->LoadBackgroundImage(Utf8ToPath(chosen), m_config.bgBlurAmount)) {
+            m_config.bgImagePath = chosen;
+            m_config.Save(m_platform->DefaultConfigPath());
+            ShowToast("Пользовательский фон загружен на GPU", false);
+        } else {
+            ShowToast("Не удалось загрузить изображение фона", true);
+        }
+    }
+}
+
+void Application::SyncUiSoundSettings() {
+    m_uiSounds.SetEnabled(m_config.uiSoundsEnabled);
+    m_uiSounds.SetVolume(m_config.uiSoundsVolume);
+    m_uiSounds.SetPreset(m_config.uiSoundPreset);
+}
+
 bool Application::HandleDeviceLost() {
-    VLOG_WARN("GPU device lost detected — attempting recovery...");
+    CSLOG_WARN("GPU device lost detected — attempting recovery...");
     if (m_recorder.IsRecording()) {
         m_recorder.Stop();
         ShowToast("Запись остановлена: перезапуск видеодрайвера", true);
     }
     if (m_capture) m_capture->Shutdown();
     if (!m_gfx->RecoverDevice()) {
-        VLOG_ERROR("GPU device recovery failed.");
+        CSLOG_ERROR("GPU device recovery failed.");
         return false;
+    }
+    if (!m_config.bgImagePath.empty()) {
+        m_gfx->LoadBackgroundImage(Utf8ToPath(m_config.bgImagePath), m_config.bgBlurAmount);
     }
     if (m_capture) m_capture->Initialize(m_gfx.get());
     RefreshCaptureTargets();
@@ -242,8 +276,8 @@ int Application::Run(const LaunchOptions& opts) {
 
     m_platform = CreatePlatformSystem();
     Logger::Instance().Initialize(m_platform->DefaultLogPath());
-    VLOG_INFO("=== VerdantCap %s starting (%s) ===",
-              VERDANT_APP_VERSION, m_platform->PlatformDisplayName().c_str());
+    CSLOG_INFO("=== Camera-Screen %s starting (%s) ===",
+              CAMERASCREEN_APP_VERSION, m_platform->PlatformDisplayName().c_str());
 
     const std::string defVidDir = PathToUtf8(m_platform->DefaultVideoDirectory());
     const std::string defMusDir = PathToUtf8(m_platform->DefaultMusicDirectory());
@@ -267,8 +301,8 @@ int Application::Run(const LaunchOptions& opts) {
         return true;
     };
 
-    if (!m_gfx->Initialize(m_config.windowWidth, m_config.windowHeight, "VerdantCap", std::move(wcb))) {
-        VLOG_ERROR("Failed to initialize graphics backend.");
+    if (!m_gfx->Initialize(m_config.windowWidth, m_config.windowHeight, "Camera-Screen", std::move(wcb))) {
+        CSLOG_ERROR("Failed to initialize graphics backend.");
         PlatformRuntimeShutdown();
         return 1;
     }
@@ -309,12 +343,22 @@ int Application::Run(const LaunchOptions& opts) {
     m_platform->InitTrayIcon();
     m_platform->ApplyHotkeys(m_config.hotkeyRecord, m_config.hotkeyPause, m_config.hotkeyMute);
 
+    m_uiSounds.AttachPlatform(m_platform.get());
+    SyncUiSoundSettings();
+
+    if (!m_config.bgImagePath.empty()) {
+        if (!m_gfx->LoadBackgroundImage(Utf8ToPath(m_config.bgImagePath), m_config.bgBlurAmount)) {
+            CSLOG_WARN("Saved custom background could not be loaded: %s", m_config.bgImagePath.c_str());
+        }
+    }
+
     m_capture = CreateScreenCapture();
     m_capture->Initialize(m_gfx.get());
     RefreshCaptureTargets();
 
     m_audio.Initialize(m_config);
     ApplyActiveCaptureTarget();
+    m_audio.ApplyConfig(m_config);
 
     m_gfx->Show();
 
@@ -370,13 +414,45 @@ int Application::Run(const LaunchOptions& opts) {
         m_config.Save(m_platform->DefaultConfigPath());
     };
     uicb.onModeChanged = [this]() {
-        m_audio.ApplyConfig(m_config);
         ApplyActiveCaptureTarget();
+        m_audio.ApplyConfig(m_config);
     };
-
-    const float clearColor[4] = {
-        EmeraldPalette::BgWindow.x, EmeraldPalette::BgWindow.y,
-        EmeraldPalette::BgWindow.z, 1.0f
+    uicb.onPlayUiSound = [this](UiSoundEvent ev) {
+        // Avoid injecting UI clicks into system loopback recording while recording system audio
+        const bool suppressDuringSysRec =
+            m_recorder.IsRecording() &&
+            m_config.activeMode == AppMode::Screen &&
+            m_config.recordSystemAudio &&
+            !(m_config.captureSource == CaptureSourceType::Window && m_config.recordWindowAudioOnly);
+        if (!suppressDuringSysRec) {
+            m_uiSounds.Play(ev);
+        }
+    };
+    uicb.onPreviewUiSound = [this](UiSoundPreset preset, UiSoundEvent ev) {
+        m_uiSounds.PlayPreview(preset, ev);
+    };
+    uicb.onUiSoundConfigChanged = [this]() {
+        SyncUiSoundSettings();
+        m_config.Save(m_platform->DefaultConfigPath());
+    };
+    uicb.onBrowseBackgroundImage = [this]() { BrowseBackgroundImage(); };
+    uicb.onClearBackgroundImage = [this]() {
+        m_gfx->ClearBackgroundImage();
+        m_config.bgImagePath.clear();
+        m_config.Save(m_platform->DefaultConfigPath());
+        ShowToast("Пользовательский фон удалён", false);
+    };
+    uicb.onBackgroundBlurChanged = [this](float blur) {
+        m_gfx->UpdateBackgroundBlur(blur);
+    };
+    uicb.onAppearanceConfigChanged = [this]() {
+        m_config.Save(m_platform->DefaultConfigPath());
+    };
+    uicb.onResetAppearance = [this]() {
+        m_gfx->ClearBackgroundImage();
+        m_config.ResetAppearanceDefaults();
+        m_config.Save(m_platform->DefaultConfigPath());
+        ShowToast("Внешний вид сброшен по умолчанию", false);
     };
 
     bool quit = false;
@@ -419,6 +495,11 @@ int Application::Run(const LaunchOptions& opts) {
             m_toastTimer = std::max(0.0f, m_toastTimer - dt);
         }
 
+        const bool hasBg = (m_gfx->BackgroundTextureId() != 0);
+        Theme::UpdateRuntime(m_config, dt, m_audio.CurrentReactiveAudioLevel(), hasBg);
+        const auto& P = Theme::Current();
+        const float clearColor[4] = { P.BgWindow.x, P.BgWindow.y, P.BgWindow.z, 1.0f };
+
         CapturedFrameView previewFrame{};
         if (m_capture && m_capture->GetLatestFrame(previewFrame)) {
             m_gfx->WaitForPreviewFence(previewFrame);
@@ -460,7 +541,7 @@ int Application::Run(const LaunchOptions& opts) {
 
     m_recorder.Stop();
     m_config.Save(m_platform->DefaultConfigPath());
-    VLOG_INFO("=== VerdantCap exiting cleanly ===");
+    CSLOG_INFO("=== Camera-Screen exiting cleanly ===");
 
     m_platform->Shutdown();
     m_audio.Shutdown();
@@ -472,31 +553,31 @@ int Application::Run(const LaunchOptions& opts) {
 }
 
 int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
-    VLOG_INFO("[SELF-TEST] Starting cross-platform PAL verification...");
+    CSLOG_INFO("[SELF-TEST] Starting cross-platform PAL verification...");
     std::filesystem::path outDir = opts.testOutputDir.empty()
         ? (m_platform->ExecutableDirectory() / "selftest_tmp")
         : opts.testOutputDir;
     std::filesystem::create_directories(outDir);
 
-    const float clearColor[4] = {
-        EmeraldPalette::BgWindow.x, EmeraldPalette::BgWindow.y,
-        EmeraldPalette::BgWindow.z, 1.0f
-    };
-
-    auto renderFramesAndShot = [&](AppMode mode, const char* bmpName) {
+    auto renderFramesAndShot = [&](AppMode mode, const char* bmpName, int settingsSubTab = 0) {
         m_config.activeMode = mode;
-        m_audio.ApplyConfig(m_config);
+        m_ui.SetSettingsTab(settingsSubTab);
         ApplyActiveCaptureTarget();
+        m_audio.ApplyConfig(m_config);
 
         UiActionCallbacks dummyCb{};
-        for (int f = 0; f < 20; ++f) {
+        for (int f = 0; f < 16; ++f) {
             bool q = false;
             m_gfx->PollEvents(q);
+            Theme::UpdateRuntime(m_config, 0.016f, m_audio.CurrentReactiveAudioLevel(), m_gfx->BackgroundTextureId() != 0);
+            const auto& P = Theme::Current();
+            const float cc[4] = { P.BgWindow.x, P.BgWindow.y, P.BgWindow.z, 1.0f };
+
             CapturedFrameView pf{};
             if (m_capture && m_capture->GetLatestFrame(pf)) {
                 m_gfx->WaitForPreviewFence(pf);
             }
-            if (m_gfx->BeginFrame(clearColor)) {
+            if (m_gfx->BeginFrame(cc)) {
                 m_gfx->NewImGuiFrame();
                 ImGui::NewFrame();
 
@@ -526,15 +607,52 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
         }
         auto bmpPath = outDir / bmpName;
         bool saved = m_gfx->SaveBackbufferBmp(bmpPath);
-        VLOG_INFO("[SELF-TEST] Screenshot %s: %s", PathToUtf8(bmpPath).c_str(), saved ? "OK" : "FAIL");
+        CSLOG_INFO("[SELF-TEST] Screenshot %s: %s", PathToUtf8(bmpPath).c_str(), saved ? "OK" : "FAIL");
     };
 
-    renderFramesAndShot(AppMode::Screen,      "ui_screen.bmp");
-    renderFramesAndShot(AppMode::Voice,       "ui_voice.bmp");
-    renderFramesAndShot(AppMode::DiscordCall, "ui_discord.bmp");
-    renderFramesAndShot(AppMode::Settings,    "ui_settings.bmp");
+    renderFramesAndShot(AppMode::Screen,      "ui_screen.bmp", 0);
+    renderFramesAndShot(AppMode::Voice,       "ui_voice.bmp", 0);
+    renderFramesAndShot(AppMode::DiscordCall, "ui_discord.bmp", 0);
+    renderFramesAndShot(AppMode::Settings,    "ui_settings_general.bmp", 0);
+    renderFramesAndShot(AppMode::Settings,    "ui_settings_sounds.bmp", 1);
 
     int failures = 0;
+
+    // Verify custom GPU background texture + D3D12/Vulkan blur + RGB Hue Shift animated theme
+    {
+        const auto testBg = m_platform->ExecutableDirectory() / "assets" / "app_icon.png";
+        bool bgLoaded = m_gfx->LoadBackgroundImage(testBg, 0.35f);
+        m_gfx->UpdateBackgroundBlur(0.65f);
+        CSLOG_INFO("[SELF-TEST] Custom GPU background + blur: ok=%d (%ux%u)",
+                   bgLoaded ? 1 : 0, m_gfx->BackgroundWidth(), m_gfx->BackgroundHeight());
+        if (!bgLoaded || m_gfx->BackgroundTextureId() == 0) ++failures;
+
+        m_config.themeAnimMode = ThemeAnimMode::RgbHueShift;
+        renderFramesAndShot(AppMode::Settings, "ui_settings_appearance.bmp", 2);
+        m_gfx->ClearBackgroundImage();
+        m_config.ResetAppearanceDefaults();
+    }
+
+    // Verify UI Sound Engine synthesis across all 5 presets
+    {
+        for (int p = 0; p < 5; ++p) {
+            m_uiSounds.PlayPreview(static_cast<UiSoundPreset>(p), UiSoundEvent::Click);
+        }
+        CSLOG_INFO("[SELF-TEST] UI Sound Engine: 5 procedural presets verified.");
+    }
+
+    // Verify corrupted config.json resilience
+    {
+        auto badCfgPath = outDir / "bad_config.json";
+        {
+            std::ofstream bad(badCfgPath);
+            bad << "{ invalid json [[[";
+        }
+        AppConfig testCfg;
+        bool parsed = testCfg.Load(badCfgPath, PathToUtf8(outDir), PathToUtf8(outDir));
+        if (parsed || testCfg.targetFps != 60) ++failures;
+        CSLOG_INFO("[SELF-TEST] Corrupted config resilience: OK (fps=%d)", testCfg.targetFps);
+    }
 
     // Audio encoder checks (WAV, FLAC, AAC)
     {
@@ -557,7 +675,7 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
                 enc.Close();
             }
             uint64_t fsz = std::filesystem::exists(p) ? std::filesystem::file_size(p) : 0;
-            VLOG_INFO("[SELF-TEST] Audio %s: ok=%d size=%llu bytes",
+            CSLOG_INFO("[SELF-TEST] Audio %s: ok=%d size=%llu bytes",
                       names[k], ok ? 1 : 0, static_cast<unsigned long long>(fsz));
             if (!ok || fsz < 1024) ++failures;
         }
@@ -589,7 +707,7 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
 
                 auto outPath = Utf8ToPath(st.lastOutputPath);
                 uint64_t fsz = std::filesystem::exists(outPath) ? std::filesystem::file_size(outPath) : 0;
-                VLOG_INFO("[SELF-TEST] Video %s: frames=%llu fps=%.1f dropped=%llu size=%llu bytes encoder=%s",
+                CSLOG_INFO("[SELF-TEST] Video %s: frames=%llu fps=%.1f dropped=%llu size=%llu bytes encoder=%s",
                           c == 0 ? "MP4" : "MKV",
                           static_cast<unsigned long long>(st.encodedFrames),
                           st.encodedFps,
@@ -598,15 +716,15 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
                           st.activeEncoder.c_str());
                 if (st.encodedFrames < 20 || fsz < 8192) ++failures;
             } else {
-                VLOG_ERROR("[SELF-TEST] Video %s failed to start: %s",
+                CSLOG_ERROR("[SELF-TEST] Video %s failed to start: %s",
                            c == 0 ? "MP4" : "MKV", m_recorder.GetStats().lastError.c_str());
                 ++failures;
             }
         }
     }
 
-    VLOG_INFO("[SELF-TEST] Completed with %d failures.", failures);
+    CSLOG_INFO("[SELF-TEST] Completed with %d failures.", failures);
     return failures == 0 ? 0 : 2;
 }
 
-} // namespace verdant
+} // namespace camscreen

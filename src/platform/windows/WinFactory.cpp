@@ -11,7 +11,7 @@
 #include <mfapi.h>
 #include <roapi.h>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 bool g_roInitialized = false;
@@ -68,4 +68,4 @@ std::unique_ptr<IPlatformSystem> CreatePlatformSystem() {
     return std::make_unique<WinPlatformSystem>();
 }
 
-} // namespace verdant
+} // namespace camscreen

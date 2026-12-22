@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 
-namespace verdant {
+namespace camscreen {
 
 enum class VectorIcon {
     Monitor,
@@ -62,4 +62,4 @@ public:
                              ImVec2 size, float dpiScale, const char* cornerLabel = nullptr);
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace verdant {
+namespace camscreen {
 
 AudioChannelProcessor::AudioChannelProcessor(uint32_t sampleRate)
     : m_sampleRate(sampleRate > 0 ? sampleRate : 48000) {
@@ -175,4 +175,4 @@ void AudioChannelProcessor::CopyWaveformHistory(std::array<float, kWaveformBins>
     }
 }
 
-} // namespace verdant
+} // namespace camscreen

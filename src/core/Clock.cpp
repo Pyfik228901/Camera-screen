@@ -1,6 +1,6 @@
 #include "core/Clock.h"
 
-namespace verdant {
+namespace camscreen {
 
 int64_t MasterClock::NowNs() {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -55,4 +55,4 @@ int64_t MasterClock::ToRecordingHns(int64_t nowNs) const {
     return elapsedNs / 100LL;
 }
 
-} // namespace verdant
+} // namespace camscreen

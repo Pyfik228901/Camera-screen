@@ -9,7 +9,7 @@
 #include <mutex>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class VulkanGraphicsBackend;
 
@@ -36,6 +36,9 @@ public:
     void SetCursorEnabled(bool enabled) override;
 
     bool GetLatestFrame(CapturedFrameView& outFrame) const override;
+    WindowCaptureStatus TargetWindowStatus() const override {
+        return m_x11.IsRunning() ? m_x11.TargetWindowStatus() : WindowCaptureStatus::Ok;
+    }
     bool SelectRegionOnMonitor(const MonitorInfo& monitor, CaptureRegion& outRegion) override;
 
     bool IsCapturing() const override;
@@ -63,4 +66,4 @@ private:
     std::atomic<float> m_fps{0.0f};
 };
 
-} // namespace verdant
+} // namespace camscreen

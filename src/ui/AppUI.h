@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct UiActionCallbacks {
     std::function<void()> onMinimize;
@@ -33,6 +33,18 @@ struct UiActionCallbacks {
     std::function<void()> onAudioConfigChanged;
     std::function<void()> onHotkeysChanged;
     std::function<void()> onModeChanged;
+
+    // UI Sound Engine callbacks
+    std::function<void(UiSoundEvent)>                 onPlayUiSound;
+    std::function<void(UiSoundPreset, UiSoundEvent)>  onPreviewUiSound;
+    std::function<void()>                             onUiSoundConfigChanged;
+
+    // Custom Background & Theme callbacks
+    std::function<void()>      onBrowseBackgroundImage;
+    std::function<void()>      onClearBackgroundImage;
+    std::function<void(float)> onBackgroundBlurChanged;
+    std::function<void()>      onAppearanceConfigChanged;
+    std::function<void()>      onResetAppearance;
 };
 
 struct UiRenderContext {
@@ -65,7 +77,10 @@ public:
     int TitlebarHeightPx(float dpiScale) const;
     int TitlebarRightButtonsWidthPx(float dpiScale) const;
 
+    void SetSettingsTab(int tabIdx) { m_settingsTab = tabIdx; }
+
 private:
+    void RenderCustomBackground(UiRenderContext& ctx, ImVec2 vpPos, ImVec2 vpSize);
     void RenderTitlebar(UiRenderContext& ctx, const UiActionCallbacks& cb, float width, float height);
     void RenderSidebar(UiRenderContext& ctx, const UiActionCallbacks& cb, float width, float height);
     void RenderBottomDock(UiRenderContext& ctx, const UiActionCallbacks& cb, float width, float height);
@@ -74,19 +89,25 @@ private:
     void RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb);
     void RenderDiscordView(UiRenderContext& ctx, const UiActionCallbacks& cb);
     void RenderSettingsView(UiRenderContext& ctx, const UiActionCallbacks& cb);
+    void RenderSettingsGeneralTab(UiRenderContext& ctx, const UiActionCallbacks& cb, float availW, float availH);
+    void RenderSettingsSoundsTab(UiRenderContext& ctx, const UiActionCallbacks& cb, float availW, float availH);
+    void RenderSettingsAppearanceTab(UiRenderContext& ctx, const UiActionCallbacks& cb, float availW, float availH);
 
-    void RenderPreviewCanvas(UiRenderContext& ctx, float width, float height, bool showRegionBox);
+    void RenderPreviewCanvas(UiRenderContext& ctx, float width, float height, bool showRegionBox, bool showBrowserCrop);
     void RenderMixerStrip(const char* id, const char* title, VectorIcon icon, VectorIcon mutedIcon,
                           bool* enabled, bool showEnableCheck, float* volume, bool* muted,
                           const AudioMeterState& meter, bool showGate, float gateDb,
-                          float width, float dpiScale, const std::function<void()>& onChanged);
+                          float width, float dpiScale, const std::function<void()>& onChanged,
+                          const std::function<void(UiSoundEvent)>& onSound);
 
     void HandleHotkeyCapture(AppConfig& cfg, const UiActionCallbacks& cb);
 
     AppMode m_lastMode = AppMode::Screen;
     float   m_viewTransition = 1.0f;
     int     m_rebindingHotkeySlot = -1;
+    int     m_settingsTab = 0; // 0 = Запись и система, 1 = Звуки интерфейса, 2 = Внешний вид и темы
     float   m_pulseClock = 0.0f;
+    char    m_windowSearchBuf[128]{};
 };
 
-} // namespace verdant
+} // namespace camscreen

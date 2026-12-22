@@ -5,7 +5,7 @@
 namespace {
 
 int RunWithArgs(const std::vector<std::string>& args) {
-    verdant::LaunchOptions opts{};
+    camscreen::LaunchOptions opts{};
     for (const auto& arg : args) {
         if (arg == "--self-test") {
             opts.selfTest = true;
@@ -16,7 +16,7 @@ int RunWithArgs(const std::vector<std::string>& args) {
                 reinterpret_cast<const char8_t*>(p.data() + p.size())));
         }
     }
-    verdant::Application app;
+    camscreen::Application app;
     return app.Run(opts);
 }
 
@@ -33,7 +33,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
         LPWSTR* argv = CommandLineToArgvW(lpCmdLine, &argc);
         if (argv) {
             for (int i = 0; i < argc; ++i) {
-                args.push_back(verdant::WideToUtf8(argv[i]));
+                args.push_back(camscreen::WideToUtf8(argv[i]));
             }
             LocalFree(argv);
         }

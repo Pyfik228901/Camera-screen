@@ -16,7 +16,7 @@
 #include <string>
 #include <thread>
 
-namespace verdant {
+namespace camscreen {
 
 struct RecordingStats {
     bool        isRecording   = false;
@@ -89,4 +89,4 @@ private:
     std::string m_lastError;
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -3,8 +3,10 @@
 #include "platform/IPlatformSystem.h"
 #include "platform/windows/WinHotkeys.h"
 #include "platform/windows/WinTrayIcon.h"
+#include <mutex>
+#include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class WinGraphicsBackend;
 
@@ -36,6 +38,8 @@ public:
 
     void OpenDirectoryInFileManager(const std::filesystem::path& dir) override;
     bool BrowseForFolder(const std::string& titleUtf8, std::string& outFolderUtf8) override;
+    bool BrowseForImageFile(const std::string& titleUtf8, std::string& outFileUtf8) override;
+    void PlayPcmSoundAsync(const int16_t* stereoPcm, size_t frameCount, uint32_t sampleRate) override;
 
     bool IsWaylandSession() const override { return false; }
     bool IsLinux() const override { return false; }
@@ -46,6 +50,10 @@ private:
     PlatformCallbacks   m_cb;
     HotkeyManager       m_hotkeys;
     TrayIcon            m_tray;
+
+    std::mutex           m_soundMutex;
+    std::vector<uint8_t> m_soundWavBuf[2];
+    int                  m_soundBufSlot = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -1,21 +1,21 @@
 ﻿; =============================================================================
-; VerdantCap — Inno Setup 6 Installer Script (Windows 10/11 x64)
+; Camera-Screen — Inno Setup 6 Installer Script (Windows 10/11 x64)
 ; =============================================================================
 ; Build with:
-;   ISCC.exe installer\VerdantCap.iss
-;   ISCC.exe /DBuildDir="..\build-msvc\Release" installer\VerdantCap.iss
+;   ISCC.exe installer\Camera-Screen.iss
+;   ISCC.exe /DBuildDir="..\build-msvc\Release" installer\Camera-Screen.iss
 ; =============================================================================
 
-#define MyAppName      "VerdantCap"
-#define MyAppVersion   "1.0.0"
+#define MyAppName      "Camera-Screen"
+#define MyAppVersion   "1.1.0"
 #define MyAppPublisher "Water Man"
 #define MyAppURL       "https://github.com/Pyfik228901/Camera-screen"
-#define MyAppExeName   "VerdantCap.exe"
+#define MyAppExeName   "Camera-Screen.exe"
 
 #ifndef BuildDir
-  #if FileExists("..\build-msvc\Release\VerdantCap.exe")
+  #if FileExists("..\build-msvc\Release\Camera-Screen.exe")
     #define BuildDir "..\build-msvc\Release"
-  #elif FileExists("..\build\Release\VerdantCap.exe")
+  #elif FileExists("..\build\Release\Camera-Screen.exe")
     #define BuildDir "..\build\Release"
   #else
     #define BuildDir "..\build"
@@ -44,7 +44,7 @@ MinVersion=10.0.19041
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=VerdantCap-Setup-{#MyAppVersion}-win64
+OutputBaseFilename=Camera-Screen-Setup-{#MyAppVersion}-win64
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -59,8 +59,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 russian.ShortcutComment=Запись экрана, голоса и звонков Discord (DirectX 12)
 english.ShortcutComment=Screen, voice, and Discord call recorder (DirectX 12)
-russian.RemoveAppData=Удалить файлы настроек и журналы VerdantCap? (Ваши записи останутся нетронутыми.)
-english.RemoveAppData=Remove VerdantCap settings and log files? (Your recordings will not be deleted.)
+russian.RemoveAppData=Удалить файлы настроек и журналы Camera-Screen? (Ваши записи останутся нетронутыми.)
+english.RemoveAppData=Remove Camera-Screen settings and log files? (Your recordings will not be deleted.)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -81,7 +81,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: files; Name: "{app}\verdantcap.log"
+Type: files; Name: "{app}\camera-screen.log"
 
 [Code]
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

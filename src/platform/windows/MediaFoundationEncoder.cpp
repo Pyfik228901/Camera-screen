@@ -11,7 +11,7 @@
 #include <cstring>
 #include <thread>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -49,12 +49,12 @@ bool MediaFoundationEncoder::Initialize(IGraphicsBackend*, IScreenCapture* captu
 
     HRESULT hr = MFCreateDXGIDeviceManager(&m_dxgiResetToken, &m_dxgiMgr);
     if (FAILED(hr) || !m_dxgiMgr) {
-        VLOG_ERROR("MFCreateDXGIDeviceManager failed: 0x%08lX", hr);
+        CSLOG_ERROR("MFCreateDXGIDeviceManager failed: 0x%08lX", hr);
         return false;
     }
     hr = m_dxgiMgr->ResetDevice(m_d3d11Dev, m_dxgiResetToken);
     if (FAILED(hr)) {
-        VLOG_ERROR("IMFDXGIDeviceManager::ResetDevice failed: 0x%08lX", hr);
+        CSLOG_ERROR("IMFDXGIDeviceManager::ResetDevice failed: 0x%08lX", hr);
         return false;
     }
 
@@ -66,14 +66,14 @@ bool MediaFoundationEncoder::Initialize(IGraphicsBackend*, IScreenCapture* captu
     if (m_cfg.container == VideoContainer::MP4) {
         ok = InitMp4SinkWriter(m_cfg.codec);
         if (!ok && m_cfg.codec == VideoCodec::HEVC) {
-            VLOG_WARN("HEVC hardware encoder unavailable for MP4; falling back to H.264.");
+            CSLOG_WARN("HEVC hardware encoder unavailable for MP4; falling back to H.264.");
             m_cfg.codec = VideoCodec::H264;
             ok = InitMp4SinkWriter(VideoCodec::H264);
         }
     } else {
         ok = InitMkvHardwareMft(m_cfg.codec);
         if (!ok && m_cfg.codec == VideoCodec::HEVC) {
-            VLOG_WARN("HEVC hardware encoder unavailable for MKV; falling back to H.264.");
+            CSLOG_WARN("HEVC hardware encoder unavailable for MKV; falling back to H.264.");
             m_cfg.codec = VideoCodec::H264;
             ok = InitMkvHardwareMft(VideoCodec::H264);
         }
@@ -81,7 +81,7 @@ bool MediaFoundationEncoder::Initialize(IGraphicsBackend*, IScreenCapture* captu
 
     m_open = ok;
     if (ok) {
-        VLOG_INFO("Video encoder started: %s (%ux%u @ %u fps, %u Mbps, %d audio tracks, container=%s)",
+        CSLOG_INFO("Video encoder started: %s (%ux%u @ %u fps, %u Mbps, %d audio tracks, container=%s)",
                   m_activeEncoderName.c_str(), m_cfg.width, m_cfg.height, m_cfg.fps,
                   m_cfg.bitrateMbps, m_cfg.audioTracks,
                   m_cfg.container == VideoContainer::MP4 ? "MP4" : "MKV");
@@ -112,7 +112,7 @@ bool MediaFoundationEncoder::AllocateNv12SurfacePool() {
             hr = m_d3d11Dev->CreateTexture2D(&td, nullptr, &tex);
         }
         if (FAILED(hr) || !tex) {
-            VLOG_ERROR("Failed to allocate NV12 encoder pool texture: 0x%08lX", hr);
+            CSLOG_ERROR("Failed to allocate NV12 encoder pool texture: 0x%08lX", hr);
             return false;
         }
         m_nv12Pool.push_back(std::move(tex));
@@ -132,7 +132,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
 
     HRESULT hr = MFCreateSinkWriterFromURL(m_cfg.outputPath.wstring().c_str(), nullptr, attrs.Get(), &m_sinkWriter);
     if (FAILED(hr) || !m_sinkWriter) {
-        VLOG_ERROR("MP4 MFCreateSinkWriterFromURL failed: 0x%08lX", hr);
+        CSLOG_ERROR("MP4 MFCreateSinkWriterFromURL failed: 0x%08lX", hr);
         return false;
     }
 
@@ -154,7 +154,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
 
     hr = m_sinkWriter->AddStream(outVid.Get(), &m_videoStreamIdx);
     if (FAILED(hr)) {
-        VLOG_WARN("MP4 AddStream(Video %s) failed: 0x%08lX",
+        CSLOG_WARN("MP4 AddStream(Video %s) failed: 0x%08lX",
                   codec == VideoCodec::HEVC ? "HEVC" : "H264", hr);
         m_sinkWriter.Reset();
         return false;
@@ -186,7 +186,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
         hr = m_sinkWriter->SetInputMediaType(m_videoStreamIdx, inVid.Get(), nullptr);
     }
     if (FAILED(hr)) {
-        VLOG_WARN("MP4 SetInputMediaType(NV12) failed: 0x%08lX", hr);
+        CSLOG_WARN("MP4 SetInputMediaType(NV12) failed: 0x%08lX", hr);
         m_sinkWriter.Reset();
         return false;
     }
@@ -207,7 +207,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
 
         hr = m_sinkWriter->AddStream(outAud.Get(), &m_audioStreamIdx[t]);
         if (FAILED(hr)) {
-            VLOG_ERROR("MP4 AddStream(Audio #%d) failed: 0x%08lX", t, hr);
+            CSLOG_ERROR("MP4 AddStream(Audio #%d) failed: 0x%08lX", t, hr);
             m_sinkWriter.Reset();
             return false;
         }
@@ -224,7 +224,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
 
         hr = m_sinkWriter->SetInputMediaType(m_audioStreamIdx[t], inAud.Get(), nullptr);
         if (FAILED(hr)) {
-            VLOG_ERROR("MP4 SetInputMediaType(Audio #%d) failed: 0x%08lX", t, hr);
+            CSLOG_ERROR("MP4 SetInputMediaType(Audio #%d) failed: 0x%08lX", t, hr);
             m_sinkWriter.Reset();
             return false;
         }
@@ -232,7 +232,7 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
 
     hr = m_sinkWriter->BeginWriting();
     if (FAILED(hr)) {
-        VLOG_ERROR("MP4 BeginWriting failed: 0x%08lX", hr);
+        CSLOG_ERROR("MP4 BeginWriting failed: 0x%08lX", hr);
         m_sinkWriter.Reset();
         return false;
     }
@@ -338,7 +338,7 @@ bool MediaFoundationEncoder::InitMkvHardwareMft(VideoCodec codec) {
     }
 
     if (!m_videoMft) {
-        VLOG_ERROR("MKV: No usable video encoder MFT found.");
+        CSLOG_ERROR("MKV: No usable video encoder MFT found.");
         return false;
     }
 
@@ -379,7 +379,7 @@ bool MediaFoundationEncoder::InitMkvHardwareMft(VideoCodec codec) {
     mkvCfg.track1Name = m_cfg.track1Name;
 
     if (!m_mkvMuxer.Open(m_cfg.outputPath, mkvCfg)) {
-        VLOG_ERROR("MKV: Failed to open output file.");
+        CSLOG_ERROR("MKV: Failed to open output file.");
         m_videoMft.Reset();
         return false;
     }
@@ -630,4 +630,4 @@ void MediaFoundationEncoder::Finalize() {
     m_open = false;
 }
 
-} // namespace verdant
+} // namespace camscreen

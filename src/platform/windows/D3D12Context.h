@@ -4,11 +4,12 @@
 #include <wrl/client.h>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct DescriptorHandle {
     D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
@@ -50,6 +51,14 @@ public:
     // Upload an embedded Win32 icon resource as a D3D12 RGBA texture for ImGui titlebar
     bool LoadIconTexture(HINSTANCE hInstance, int iconResourceId, int sizePx);
     DescriptorHandle GetAppIconSrv() const { return m_appIconSrv; }
+
+    // Custom user background image (.png/.jpg/.jpeg/.webp) with D3D12 Compute Shader GPU blur
+    bool LoadBackgroundImage(const std::filesystem::path& path, float blurAmount);
+    void UpdateBackgroundBlur(float blurAmount);
+    void ClearBackgroundImage();
+    DescriptorHandle GetBackgroundSrv() const { return m_bgSrv; }
+    uint32_t BackgroundWidth()  const { return m_bgWidth; }
+    uint32_t BackgroundHeight() const { return m_bgHeight; }
 
     // Capture current backbuffer into BGRA bytes (used for diagnostics / visual checks)
     bool SaveBackbufferBmp(const std::wstring& path);
@@ -112,6 +121,20 @@ private:
     // Embedded icon texture for UI titlebar
     Microsoft::WRL::ComPtr<ID3D12Resource> m_appIconTex;
     DescriptorHandle m_appIconSrv{};
+
+    // Custom background GPU texture & separable Compute Shader blur pipeline
+    bool EnsureBgBlurPipeline();
+    void DispatchBgBlurGpu(float blurAmount);
+
+    Microsoft::WRL::ComPtr<ID3D12Resource>       m_bgSrcTex;
+    Microsoft::WRL::ComPtr<ID3D12Resource>       m_bgTmpTex;
+    Microsoft::WRL::ComPtr<ID3D12Resource>       m_bgOutTex;
+    DescriptorHandle                             m_bgSrv{};
+    uint32_t                                     m_bgWidth = 0;
+    uint32_t                                     m_bgHeight = 0;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature>  m_bgBlurRootSig;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState>  m_bgBlurPso;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_bgBlurHeap;
 };
 
-} // namespace verdant
+} // namespace camscreen

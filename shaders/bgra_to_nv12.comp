@@ -1,6 +1,6 @@
 #version 450
 
-// VerdantCap Vulkan Compute Shader: GPU Zero-Copy Crop + Bilinear Scale + BGRA/RGBA -> NV12
+// Camera-Screen Vulkan Compute Shader: GPU Zero-Copy Crop + Bilinear Scale + BGRA/RGBA -> NV12
 // Color Space: ITU-R BT.709 Studio Range (Y: 16..235, UV: 16..240)
 // Each invocation outputs one 2x2 luma block and one 2x2 box-filtered 4:2:0 chroma sample.
 

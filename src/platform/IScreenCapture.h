@@ -2,10 +2,11 @@
 
 #include "platform/Types.h"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class IGraphicsBackend;
 
@@ -37,6 +38,15 @@ public:
     virtual void SetCursorEnabled(bool enabled) = 0;
 
     virtual bool GetLatestFrame(CapturedFrameView& outFrame) const = 0;
+    // Thread-safe scoped access to the latest GPU frame while preventing ring reallocation races.
+    virtual bool WithLatestFrame(const std::function<void(const CapturedFrameView&)>& fn) const {
+        CapturedFrameView f{};
+        if (!GetLatestFrame(f)) return false;
+        fn(f);
+        return true;
+    }
+    virtual WindowCaptureStatus TargetWindowStatus() const { return WindowCaptureStatus::Ok; }
+    virtual void SetHoldLastFrameOnLoss(bool hold) { (void)hold; }
     virtual bool SelectRegionOnMonitor(const MonitorInfo& monitor, CaptureRegion& outRegion) = 0;
 
     virtual bool IsCapturing() const = 0;
@@ -47,4 +57,4 @@ public:
     virtual void* NativeInteropDevice() const = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -5,7 +5,7 @@
 #include <fstream>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 // Streaming 16-bit stereo PCM RIFF/WAVE writer with clean header finalization.
 class WavWriter {
@@ -27,4 +27,4 @@ private:
     uint64_t m_dataBytes = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

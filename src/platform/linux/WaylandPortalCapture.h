@@ -14,7 +14,7 @@ struct pw_core;
 struct pw_stream;
 struct spa_hook;
 
-namespace verdant {
+namespace camscreen {
 
 class VulkanGraphicsBackend;
 
@@ -66,4 +66,4 @@ private:
     std::atomic<bool> m_usingDmaBuf{false};
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -6,7 +6,7 @@
 #include <cstring>
 #include <filesystem>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -166,8 +166,8 @@ void MkvMuxer::WriteHeadersWithCodecPrivate(const std::vector<uint8_t>& codecPri
     {
         std::vector<uint8_t> info;
         AppendElementUInt(info, 0x2AD7B1, 1000000); // TimestampScale = 1ms
-        AppendElementString(info, 0x4D80, "VerdantCap Muxer");
-        AppendElementString(info, 0x5741, "VerdantCap");
+        AppendElementString(info, 0x4D80, "Camera-Screen Muxer");
+        AppendElementString(info, 0x5741, "Camera-Screen");
         AppendMasterElement(out, 0x1549A966, info);
     }
 
@@ -433,4 +433,4 @@ void MkvMuxer::Close() {
     m_file.close();
 }
 
-} // namespace verdant
+} // namespace camscreen

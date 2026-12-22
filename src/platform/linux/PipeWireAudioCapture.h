@@ -17,7 +17,7 @@ struct pw_registry;
 struct pw_stream;
 struct spa_hook;
 
-namespace verdant {
+namespace camscreen {
 
 // Native PipeWire 0.3 audio capture stream (48000 Hz stereo float32) with automatic
 // PulseAudio (libpulse-simple) fallback when PipeWire daemon is unavailable.
@@ -67,6 +67,10 @@ public:
     ~PipeWireDiscordCapture() override;
 
     bool Start(uint32_t targetPid = 0, bool allowSystemFallback = true) override;
+    void SetTargetProcessHint(const std::string& processName) override {
+        std::lock_guard<std::mutex> lock(m_statusMutex);
+        m_processHint = processName;
+    }
     void Stop() override;
 
     bool IsRunning() const override { return m_running.load(std::memory_order_acquire); }
@@ -102,7 +106,9 @@ private:
     spa_hook*       m_streamHook = nullptr;
 
     uint32_t m_boundNodeId = 0;
+    uint32_t m_requestedPid = 0;
     bool     m_allowFallback = true;
+    std::string m_processHint;
 
     std::atomic<bool>                 m_running{false};
     std::atomic<ProcessLoopbackState> m_state{ProcessLoopbackState::Idle};
@@ -111,4 +117,4 @@ private:
     std::string                       m_statusText = "Ожидание Discord в PipeWire...";
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -155,7 +155,7 @@ bool RegionOverlay::SelectRegionOnMonitor(HINSTANCE hInstance,
                                           HWND ownerHwnd,
                                           const RECT& monitorBounds,
                                           CaptureRegion& outRegion) {
-    static const wchar_t* kClassName = L"VerdantCapRegionOverlay";
+    static const wchar_t* kClassName = L"CameraScreenRegionOverlay";
     static bool registered = false;
     if (!registered) {
         WNDCLASSEXW wc{};
@@ -211,4 +211,4 @@ bool RegionOverlay::SelectRegionOnMonitor(HINSTANCE hInstance,
     return false;
 }
 
-} // namespace verdant
+} // namespace camscreen

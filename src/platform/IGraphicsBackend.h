@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 struct WindowEventCallbacks {
     std::function<void(uint32_t width, uint32_t height)> onResize;
@@ -62,6 +62,17 @@ public:
     // Embedded app icon texture for custom titlebar
     virtual uint64_t AppIconTextureId() const = 0;
 
+    // Custom user background image uploaded directly to GPU texture with optional GPU blur (0.0..1.0)
+    virtual bool LoadBackgroundImage(const std::filesystem::path& path, float blurAmount) = 0;
+    virtual void UpdateBackgroundBlur(float blurAmount) = 0;
+    virtual void ClearBackgroundImage() = 0;
+    virtual uint64_t BackgroundTextureId() const = 0;
+    virtual uint32_t BackgroundWidth() const = 0;
+    virtual uint32_t BackgroundHeight() const = 0;
+    virtual void SetWindowBorderColor(uint8_t r, uint8_t g, uint8_t b) {
+        (void)r; (void)g; (void)b;
+    }
+
     // GPU Compute Shader BGRA/RGBA -> NV12 color conversion + scaling + cropping
     virtual bool InitColorConverter(uint32_t dstWidth, uint32_t dstHeight, void* interopDevice) = 0;
     virtual bool ConvertFrameToNv12(const CapturedFrameView& srcFrame,
@@ -80,4 +91,4 @@ public:
     virtual void* NativeContext() = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

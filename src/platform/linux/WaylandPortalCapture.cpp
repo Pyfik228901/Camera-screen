@@ -16,14 +16,14 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
 std::atomic<uint32_t> g_portalReqCounter{1};
 
 std::string MakeHandleToken(const char* prefix) {
-    return std::string("verdantcap_") + prefix + "_" +
+    return std::string("camera-screen_") + prefix + "_" +
            std::to_string(getpid()) + "_" +
            std::to_string(g_portalReqCounter.fetch_add(1));
 }
@@ -201,7 +201,7 @@ bool WaylandPortalCapture::NegotiatePortalSession(uint32_t sourceTypeMask, bool 
     dbus_error_init(&err);
     DBusConnection* conn = dbus_bus_get_private(DBUS_BUS_SESSION, &err);
     if (!conn || dbus_error_is_set(&err)) {
-        VLOG_ERROR("WaylandPortalCapture: D-Bus session bus connection failed: %s",
+        CSLOG_ERROR("WaylandPortalCapture: D-Bus session bus connection failed: %s",
                    err.message ? err.message : "unknown");
         dbus_error_free(&err);
         return false;
@@ -230,7 +230,7 @@ bool WaylandPortalCapture::NegotiatePortalSession(uint32_t sourceTypeMask, bool 
         DBusMessage* reply = dbus_connection_send_with_reply_and_block(conn, msg, 5000, &err);
         dbus_message_unref(msg);
         if (!reply || dbus_error_is_set(&err)) {
-            VLOG_ERROR("Portal CreateSession failed: %s", err.message ? err.message : "err");
+            CSLOG_ERROR("Portal CreateSession failed: %s", err.message ? err.message : "err");
             dbus_error_free(&err);
             if (reply) dbus_message_unref(reply);
             cleanupConn();
@@ -242,7 +242,7 @@ bool WaylandPortalCapture::NegotiatePortalSession(uint32_t sourceTypeMask, bool 
     DBusMessage* resp1 = WaitPortalResponse(conn, exp1, 10000);
     if (!resp1 || !ParseResponseSessionHandle(resp1, m_portalSessionHandle)) {
         if (resp1) dbus_message_unref(resp1);
-        VLOG_ERROR("Portal CreateSession did not return a valid session_handle.");
+        CSLOG_ERROR("Portal CreateSession did not return a valid session_handle.");
         cleanupConn();
         return false;
     }
@@ -312,7 +312,7 @@ bool WaylandPortalCapture::NegotiatePortalSession(uint32_t sourceTypeMask, bool 
     DBusMessage* resp3 = WaitPortalResponse(conn, exp3, 60000);
     if (!resp3 || !ParseResponseNodeId(resp3, outNodeId)) {
         if (resp3) dbus_message_unref(resp3);
-        VLOG_WARN("Wayland ScreenCast Start cancelled or returned no PipeWire node.");
+        CSLOG_WARN("Wayland ScreenCast Start cancelled or returned no PipeWire node.");
         cleanupConn();
         return false;
     }
@@ -350,14 +350,14 @@ bool WaylandPortalCapture::NegotiatePortalSession(uint32_t sourceTypeMask, bool 
     }
 
     cleanupConn();
-    VLOG_INFO("Wayland XDG ScreenCast Portal granted PipeWire node=%u (fd=%d)", outNodeId, outPwFd);
+    CSLOG_INFO("Wayland XDG ScreenCast Portal granted PipeWire node=%u (fd=%d)", outNodeId, outPwFd);
     return true;
 }
 
 void WaylandPortalCapture::OnStreamStateChanged(void* userdata, int, int state, const char* error) {
     auto* self = static_cast<WaylandPortalCapture*>(userdata);
     if (state == PW_STREAM_STATE_ERROR) {
-        VLOG_ERROR("PipeWire ScreenCast stream error: %s", error ? error : "unknown");
+        CSLOG_ERROR("PipeWire ScreenCast stream error: %s", error ? error : "unknown");
         self->m_running.store(false, std::memory_order_release);
     }
 }
@@ -435,7 +435,7 @@ void WaylandPortalCapture::HandlePipeWireProcess() {
 }
 
 bool WaylandPortalCapture::StartPipeWireStream(int pwFd, uint32_t nodeId) {
-    m_pwLoop = pw_thread_loop_new("verdantcap-pw-video", nullptr);
+    m_pwLoop = pw_thread_loop_new("camera-screen-pw-video", nullptr);
     if (!m_pwLoop) return false;
 
     pw_thread_loop_lock(m_pwLoop);
@@ -463,7 +463,7 @@ bool WaylandPortalCapture::StartPipeWireStream(int pwFd, uint32_t nodeId) {
         return e;
     }();
 
-    m_pwStream = pw_stream_new(m_pwCore, "VerdantCap ScreenCast",
+    m_pwStream = pw_stream_new(m_pwCore, "Camera-Screen ScreenCast",
                                pw_properties_new(
                                    PW_KEY_MEDIA_TYPE, "Video",
                                    PW_KEY_MEDIA_CATEGORY, "Capture",
@@ -538,4 +538,4 @@ void WaylandPortalCapture::Stop() {
     m_portalSessionHandle.clear();
 }
 
-} // namespace verdant
+} // namespace camscreen

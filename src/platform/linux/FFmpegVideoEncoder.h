@@ -15,7 +15,7 @@ extern "C" {
 #include <mutex>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 // Linux Hardware GPU Video + Multi-Track Audio Encoder using FFmpeg libavcodec/libavformat.
 // Supports VA-API (AMD/Intel), NVENC (NVIDIA CUDA), Vulkan Video, and graceful software fallback,
@@ -74,4 +74,4 @@ private:
     std::atomic<uint64_t> m_bytesWritten{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

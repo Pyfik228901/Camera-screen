@@ -7,7 +7,7 @@
 #include <mftransform.h>
 #include <wrl/client.h>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -77,11 +77,11 @@ GpuVideoCapabilities D3D12VideoProbe::Probe(ID3D12Device* d3d12Device) {
     if (caps.hevcEncoderName.empty()) caps.hevcEncoderName = "HEVC недоступен";
     caps.apiSummary = caps.supportsD3D12VideoApi ? "DX12 Video + MF GPU" : "MF GPU (Zero-Copy DX12->NV12)";
 
-    VLOG_INFO("GPU Video Capabilities: D3D12VideoEnc=%d | MF HW(H264=%d [%s], HEVC=%d [%s])",
+    CSLOG_INFO("GPU Video Capabilities: D3D12VideoEnc=%d | MF HW(H264=%d [%s], HEVC=%d [%s])",
               caps.supportsD3D12VideoApi ? 1 : 0,
               caps.hwH264 ? 1 : 0, caps.h264EncoderName.c_str(),
               caps.hwHevc ? 1 : 0, caps.hevcEncoderName.c_str());
     return caps;
 }
 
-} // namespace verdant
+} // namespace camscreen

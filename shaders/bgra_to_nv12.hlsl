@@ -1,4 +1,4 @@
-// VerdantCap GPU Zero-Copy Crop + Scale + BGRA-to-NV12 Compute Shader
+// Camera-Screen GPU Zero-Copy Crop + Scale + BGRA-to-NV12 Compute Shader
 // Color Space: ITU-R BT.709 Studio Range (Y: 16..235, UV: 16..240)
 // Each thread processes one 2x2 output luma block and one 4:2:0 chroma pair.
 

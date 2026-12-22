@@ -12,7 +12,7 @@ extern "C" {
 #include <cstring>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 FFmpegVideoEncoder::~FFmpegVideoEncoder() {
     Finalize();
@@ -32,13 +32,13 @@ bool FFmpegVideoEncoder::Initialize(IGraphicsBackend*, IScreenCapture*, const Vi
     const std::string pathStr = m_cfg.outputPath.string();
 
     if (avformat_alloc_output_context2(&m_fmtCtx, nullptr, fmtName, pathStr.c_str()) < 0 || !m_fmtCtx) {
-        VLOG_ERROR("FFmpeg: avformat_alloc_output_context2 failed for %s", pathStr.c_str());
+        CSLOG_ERROR("FFmpeg: avformat_alloc_output_context2 failed for %s", pathStr.c_str());
         return false;
     }
 
     if (!OpenVideoStream(m_cfg.codec, m_cfg.hwPref)) {
         if (m_cfg.codec == VideoCodec::HEVC) {
-            VLOG_WARN("FFmpeg: HEVC unavailable; falling back to H.264.");
+            CSLOG_WARN("FFmpeg: HEVC unavailable; falling back to H.264.");
             m_cfg.codec = VideoCodec::H264;
             if (!OpenVideoStream(VideoCodec::H264, m_cfg.hwPref)) {
                 Finalize();
@@ -60,7 +60,7 @@ bool FFmpegVideoEncoder::Initialize(IGraphicsBackend*, IScreenCapture*, const Vi
 
     if (!(m_fmtCtx->oformat->flags & AVFMT_NOFILE)) {
         if (avio_open(&m_fmtCtx->pb, pathStr.c_str(), AVIO_FLAG_WRITE) < 0) {
-            VLOG_ERROR("FFmpeg: avio_open failed for %s", pathStr.c_str());
+            CSLOG_ERROR("FFmpeg: avio_open failed for %s", pathStr.c_str());
             Finalize();
             return false;
         }
@@ -73,7 +73,7 @@ bool FFmpegVideoEncoder::Initialize(IGraphicsBackend*, IScreenCapture*, const Vi
     int hr = avformat_write_header(m_fmtCtx, &muxOpts);
     av_dict_free(&muxOpts);
     if (hr < 0) {
-        VLOG_ERROR("FFmpeg: avformat_write_header failed (%d)", hr);
+        CSLOG_ERROR("FFmpeg: avformat_write_header failed (%d)", hr);
         Finalize();
         return false;
     }
@@ -89,7 +89,7 @@ bool FFmpegVideoEncoder::Initialize(IGraphicsBackend*, IScreenCapture*, const Vi
     }
 
     m_open = true;
-    VLOG_INFO("FFmpeg video encoder started: %s (%ux%u @ %u fps, %u Mbps, %d audio tracks)",
+    CSLOG_INFO("FFmpeg video encoder started: %s (%ux%u @ %u fps, %u Mbps, %d audio tracks)",
               m_activeEncoderName.c_str(), m_cfg.width, m_cfg.height, m_cfg.fps,
               m_cfg.bitrateMbps, m_numAudioTracks);
     return true;
@@ -450,4 +450,4 @@ void FFmpegVideoEncoder::Finalize() {
     m_open = false;
 }
 
-} // namespace verdant
+} // namespace camscreen

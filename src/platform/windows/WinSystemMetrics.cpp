@@ -7,7 +7,7 @@
 #include <vector>
 #include <chrono>
 
-namespace verdant {
+namespace camscreen {
 
 SystemMetrics::~SystemMetrics() {
     Stop();
@@ -129,4 +129,4 @@ void SystemMetrics::WorkerLoop() {
     }
 }
 
-} // namespace verdant
+} // namespace camscreen

@@ -15,7 +15,7 @@
 
 #include <mutex>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 namespace WGC = ABI::Windows::Graphics::Capture;
@@ -89,6 +89,7 @@ struct WgcCapture::Impl {
     EventRegistrationToken frameArrivedToken{};
     bool hasToken = false;
     HANDLE frameEvent = nullptr;
+    HANDLE stopEvent  = nullptr;
 
     std::mutex mutex;
     std::atomic<uint32_t> width{0};
@@ -105,9 +106,9 @@ struct WgcCapture::Impl {
         if (FAILED(hr)) return false;
 
         ComPtr<IInspectable> inspectableDev;
-        hr = VerdantCreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.Get(), &inspectableDev);
+        hr = CsCreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.Get(), &inspectableDev);
         if (FAILED(hr) || !inspectableDev) {
-            VLOG_WARN("WgcCapture: CreateDirect3D11DeviceFromDXGIDevice failed: 0x%08lX", hr);
+            CSLOG_WARN("WgcCapture: CreateDirect3D11DeviceFromDXGIDevice failed: 0x%08lX", hr);
             return false;
         }
         hr = inspectableDev.As(&winrtDevice);
@@ -116,7 +117,7 @@ struct WgcCapture::Impl {
         ABI::Windows::Graphics::SizeInt32 size{};
         hr = item->get_Size(&size);
         if (FAILED(hr) || size.Width <= 0 || size.Height <= 0) {
-            VLOG_WARN("WgcCapture: Capture item has invalid size (%dx%d).", size.Width, size.Height);
+            CSLOG_WARN("WgcCapture: Capture item has invalid size (%dx%d).", size.Width, size.Height);
             return false;
         }
 
@@ -143,12 +144,13 @@ struct WgcCapture::Impl {
         }
 
         if (FAILED(hr) || !framePool) {
-            VLOG_WARN("WgcCapture: CreateFramePool failed: 0x%08lX", hr);
+            CSLOG_WARN("WgcCapture: CreateFramePool failed: 0x%08lX", hr);
             return false;
         }
 
         frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!frameEvent) return false;
+        stopEvent  = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!frameEvent || !stopEvent) return false;
 
         auto* handler = new FrameArrivedHandler(frameEvent);
         hr = framePool->add_FrameArrived(handler, &frameArrivedToken);
@@ -159,7 +161,7 @@ struct WgcCapture::Impl {
 
         hr = framePool->CreateCaptureSession(item.Get(), &session);
         if (FAILED(hr) || !session) {
-            VLOG_WARN("WgcCapture: CreateCaptureSession failed: 0x%08lX", hr);
+            CSLOG_WARN("WgcCapture: CreateCaptureSession failed: 0x%08lX", hr);
             return false;
         }
 
@@ -174,7 +176,7 @@ struct WgcCapture::Impl {
 
         hr = session->StartCapture();
         if (FAILED(hr)) {
-            VLOG_WARN("WgcCapture: StartCapture failed: 0x%08lX", hr);
+            CSLOG_WARN("WgcCapture: StartCapture failed: 0x%08lX", hr);
             return false;
         }
 
@@ -182,14 +184,16 @@ struct WgcCapture::Impl {
         height.store(static_cast<uint32_t>(size.Height), std::memory_order_release);
         active.store(true, std::memory_order_release);
 
-        VLOG_INFO("Windows Graphics Capture started (%dx%d, cursor=%s)",
+        CSLOG_INFO("Windows Graphics Capture started (%dx%d, cursor=%s)",
                   size.Width, size.Height, captureCursor ? "ON" : "OFF");
         return true;
     }
 
     void Stop() {
-        std::lock_guard<std::mutex> lock(mutex);
         active.store(false, std::memory_order_release);
+        if (stopEvent) SetEvent(stopEvent);
+
+        std::lock_guard<std::mutex> lock(mutex);
 
         if (framePool && hasToken) {
             framePool->remove_FrameArrived(frameArrivedToken);
@@ -215,6 +219,10 @@ struct WgcCapture::Impl {
             CloseHandle(frameEvent);
             frameEvent = nullptr;
         }
+        if (stopEvent) {
+            CloseHandle(stopEvent);
+            stopEvent = nullptr;
+        }
         width.store(0, std::memory_order_release);
         height.store(0, std::memory_order_release);
     }
@@ -231,14 +239,14 @@ bool WgcCapture::StartMonitor(ID3D11Device* d3d11Device, HMONITOR hMonitor, bool
     ComPtr<IGraphicsCaptureItemInterop> interop;
     HRESULT hr = RoGetActivationFactory(className.Get(), IID_PPV_ARGS(&interop));
     if (FAILED(hr)) {
-        VLOG_WARN("WgcCapture: RoGetActivationFactory(GraphicsCaptureItem) failed: 0x%08lX", hr);
+        CSLOG_WARN("WgcCapture: RoGetActivationFactory(GraphicsCaptureItem) failed: 0x%08lX", hr);
         return false;
     }
 
     ComPtr<WGC::IGraphicsCaptureItem> item;
     hr = interop->CreateForMonitor(hMonitor, IID_PPV_ARGS(&item));
     if (FAILED(hr) || !item) {
-        VLOG_WARN("WgcCapture: CreateForMonitor failed: 0x%08lX", hr);
+        CSLOG_WARN("WgcCapture: CreateForMonitor failed: 0x%08lX", hr);
         return false;
     }
     return m_impl->StartFromItem(d3d11Device, item.Get(), captureCursor);
@@ -252,14 +260,14 @@ bool WgcCapture::StartWindow(ID3D11Device* d3d11Device, HWND targetHwnd, bool ca
     ComPtr<IGraphicsCaptureItemInterop> interop;
     HRESULT hr = RoGetActivationFactory(className.Get(), IID_PPV_ARGS(&interop));
     if (FAILED(hr)) {
-        VLOG_WARN("WgcCapture: RoGetActivationFactory(GraphicsCaptureItem) failed: 0x%08lX", hr);
+        CSLOG_WARN("WgcCapture: RoGetActivationFactory(GraphicsCaptureItem) failed: 0x%08lX", hr);
         return false;
     }
 
     ComPtr<WGC::IGraphicsCaptureItem> item;
     hr = interop->CreateForWindow(targetHwnd, IID_PPV_ARGS(&item));
     if (FAILED(hr) || !item) {
-        VLOG_WARN("WgcCapture: CreateForWindow failed: 0x%08lX", hr);
+        CSLOG_WARN("WgcCapture: CreateForWindow failed: 0x%08lX", hr);
         return false;
     }
     return m_impl->StartFromItem(d3d11Device, item.Get(), captureCursor);
@@ -282,9 +290,20 @@ bool WgcCapture::TryAcquireFrame(uint32_t timeoutMs,
                                  ComPtr<ID3D11Texture2D>& outTexture,
                                  uint32_t& outWidth,
                                  uint32_t& outHeight) {
-    if (!m_impl->active.load(std::memory_order_acquire) || !m_impl->frameEvent) return false;
+    if (!m_impl->active.load(std::memory_order_acquire)) return false;
 
-    WaitForSingleObject(m_impl->frameEvent, timeoutMs);
+    HANDLE waitHandles[2]{};
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        if (!m_impl->active.load(std::memory_order_relaxed) || !m_impl->frameEvent || !m_impl->stopEvent) {
+            return false;
+        }
+        waitHandles[0] = m_impl->stopEvent;
+        waitHandles[1] = m_impl->frameEvent;
+    }
+
+    const DWORD wr = WaitForMultipleObjects(2, waitHandles, FALSE, timeoutMs);
+    if (wr == WAIT_OBJECT_0) return false; // Stop signaled
 
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     if (!m_impl->framePool || !m_impl->active.load(std::memory_order_relaxed)) return false;
@@ -336,4 +355,4 @@ uint32_t WgcCapture::Width()  const { return m_impl->width.load(std::memory_orde
 uint32_t WgcCapture::Height() const { return m_impl->height.load(std::memory_order_acquire); }
 bool WgcCapture::IsActive()   const { return m_impl->active.load(std::memory_order_acquire); }
 
-} // namespace verdant
+} // namespace camscreen

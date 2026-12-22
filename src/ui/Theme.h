@@ -1,12 +1,13 @@
 #pragma once
 
+#include "core/Config.h"
 #include <imgui.h>
 #include <filesystem>
 
-namespace verdant {
+namespace camscreen {
 
 struct EmeraldPalette {
-    // Exact Cyber-Eco Dark Emerald Palette
+    // Default Cyber-Eco Dark Emerald Palette ("Изумрудная классика")
     static constexpr ImVec4 BgWindow      { 0.039f, 0.067f, 0.051f, 1.00f }; // #0A110D
     static constexpr ImVec4 BgSidebar     { 0.055f, 0.094f, 0.071f, 1.00f }; // #0E1812
     static constexpr ImVec4 BgCard        { 0.067f, 0.114f, 0.086f, 1.00f }; // #111D16
@@ -29,6 +30,47 @@ struct EmeraldPalette {
     static constexpr ImVec4 Amber         { 0.961f, 0.682f, 0.204f, 1.00f };
 };
 
+// Live per-frame resolved palette (supports custom colors, frosted glass alpha, and animated color flow)
+struct RuntimePalette {
+    ImVec4 BgWindow      = EmeraldPalette::BgWindow;
+    ImVec4 BgSidebar     = EmeraldPalette::BgSidebar;
+    ImVec4 BgCard        = EmeraldPalette::BgCard;
+    ImVec4 BgElevated    = EmeraldPalette::BgElevated;
+    ImVec4 BgInput       = EmeraldPalette::BgInput;
+    ImVec4 Border        = EmeraldPalette::Border;
+    ImVec4 BorderBright  = EmeraldPalette::BorderBright;
+
+    ImVec4 Accent        = EmeraldPalette::Accent;
+    ImVec4 AccentNeon    = EmeraldPalette::AccentNeon;
+    ImVec4 AccentHover   = EmeraldPalette::AccentHover;
+    ImVec4 AccentMuted   = EmeraldPalette::AccentMuted;
+
+    // Zone-scoped live colors (static or animated depending on user zone toggles)
+    ImVec4 ButtonAccent      = EmeraldPalette::Accent;
+    ImVec4 ButtonHover       = EmeraldPalette::AccentHover;
+    ImVec4 CardBorder        = EmeraldPalette::Border;
+    ImVec4 TitlebarLeft      = EmeraldPalette::Accent;
+    ImVec4 TitlebarRight     = EmeraldPalette::AccentNeon;
+    ImVec4 VisualizerLeft    = EmeraldPalette::Accent;
+    ImVec4 VisualizerRight   = EmeraldPalette::AccentNeon;
+
+    ImVec4 TextPrimary   = EmeraldPalette::TextPrimary;
+    ImVec4 TextSecondary = EmeraldPalette::TextSecondary;
+    ImVec4 TextDark      = EmeraldPalette::TextDark;
+
+    ImVec4 Danger        = EmeraldPalette::Danger;
+    ImVec4 DangerHover   = EmeraldPalette::DangerHover;
+    ImVec4 Amber         = EmeraldPalette::Amber;
+
+    bool   hasCustomBg   = false;
+    bool   isAnimated    = false;
+    bool   animButtons   = true;
+    bool   animCards     = true;
+    bool   animTitlebar  = true;
+    bool   animVis       = true;
+    float  animPhase     = 0.0f;
+};
+
 struct UiFonts {
     ImFont* regular  = nullptr;
     ImFont* semibold = nullptr;
@@ -42,6 +84,17 @@ class Theme {
 public:
     static void ApplyStyle(float dpiScale);
     static bool LoadFonts(float dpiScale, const std::filesystem::path& exeDir, UiFonts& outFonts);
+
+    static void ApplyPresetToConfig(ThemePreset preset, AppConfig& cfg);
+    static const char* PresetName(ThemePreset preset);
+    static ImVec4 PresetSwatch(ThemePreset preset);
+
+    // Called every frame before ImGui widgets to drive static/animated colors + frosted glass alpha
+    static void UpdateRuntime(const AppConfig& cfg, float dt, float audioLevel, bool hasBackgroundImage);
+    static const RuntimePalette& Current();
+
+    // Fast ImDrawList vertex-gradient bar (zero extra shaders, 60+ FPS)
+    static void DrawGradientBar(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImVec4 colLeft, ImVec4 colRight);
 };
 
-} // namespace verdant
+} // namespace camscreen

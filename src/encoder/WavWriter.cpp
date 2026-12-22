@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -93,4 +93,4 @@ void WavWriter::Close() {
     m_file.close();
 }
 
-} // namespace verdant
+} // namespace camscreen

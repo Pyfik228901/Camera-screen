@@ -12,7 +12,7 @@ extern "C" {
 #include <atomic>
 #include <cstdint>
 
-namespace verdant {
+namespace camscreen {
 
 // Linux FFmpeg compressed audio writer supporting AAC (.m4a) and OGG (Opus / Vorbis .ogg).
 class FFmpegAudioEncoder final : public ICompressedAudioWriter {
@@ -41,4 +41,4 @@ private:
     std::atomic<uint64_t> m_bytesWritten{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

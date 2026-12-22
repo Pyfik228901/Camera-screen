@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <ctime>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -29,7 +29,7 @@ RecordingSession::~RecordingSession() {
 }
 
 std::filesystem::path RecordingSession::BuildOutputPath(const std::string& dirUtf8,
-                                                        const char* prefix,
+                                                        const char* suffix,
                                                         const char* ext) {
     std::filesystem::path dir = dirUtf8.empty() ? std::filesystem::path(".") : Utf8ToPath(dirUtf8);
     try {
@@ -45,12 +45,18 @@ std::filesystem::path RecordingSession::BuildOutputPath(const std::string& dirUt
     localtime_r(&tt, &tmBuf);
 #endif
 
-    char name[128];
-    std::snprintf(name, sizeof(name), "%s_%04d%02d%02d_%02d%02d%02d%s",
-                  prefix,
-                  tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
-                  tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec,
-                  ext);
+    char name[160];
+    if (suffix && suffix[0] != '\0') {
+        std::snprintf(name, sizeof(name), "Camera-Screen_%04d-%02d-%02d_%02d-%02d-%02d_%s%s",
+                      tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                      tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec,
+                      suffix, ext);
+    } else {
+        std::snprintf(name, sizeof(name), "Camera-Screen_%04d-%02d-%02d_%02d-%02d-%02d%s",
+                      tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
+                      tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec,
+                      ext);
+    }
     return dir / name;
 }
 
@@ -63,7 +69,7 @@ void RecordingSession::ComputeOutputResolution(const AppConfig& cfg,
     uint32_t effH = srcH;
 
     if (cfg.activeMode == AppMode::Screen && cfg.captureSource == CaptureSourceType::Region &&
-        srcW > 0 && srcH > 0) {
+        srcW > 64 && srcH > 64) {
         int32_t rx = std::clamp<int32_t>(cfg.region.x, 0, static_cast<int32_t>(srcW) - 64);
         int32_t ry = std::clamp<int32_t>(cfg.region.y, 0, static_cast<int32_t>(srcH) - 64);
         int32_t rw = std::clamp<int32_t>(cfg.region.width, 64, static_cast<int32_t>(srcW) - rx);
@@ -74,6 +80,20 @@ void RecordingSession::ComputeOutputResolution(const AppConfig& cfg,
         outCrop.vSize = static_cast<float>(rh) / static_cast<float>(srcH);
         effW = static_cast<uint32_t>(rw);
         effH = static_cast<uint32_t>(rh);
+    } else if (cfg.activeMode == AppMode::Screen && cfg.captureSource == CaptureSourceType::Window &&
+               cfg.cropBrowserHeader && srcW > 64 && srcH > 64) {
+        const int32_t left   = std::clamp<int32_t>(cfg.browserCropLeft, 0, static_cast<int32_t>(srcW) - 64);
+        const int32_t right  = std::clamp<int32_t>(cfg.browserCropRight, 0, static_cast<int32_t>(srcW) - left - 64);
+        const int32_t top    = std::clamp<int32_t>(cfg.browserCropTop, 0, static_cast<int32_t>(srcH) - 64);
+        const int32_t bottom = std::clamp<int32_t>(cfg.browserCropBottom, 0, static_cast<int32_t>(srcH) - top - 64);
+        const int32_t cw = std::max<int32_t>(64, static_cast<int32_t>(srcW) - left - right);
+        const int32_t ch = std::max<int32_t>(64, static_cast<int32_t>(srcH) - top - bottom);
+        outCrop.u0    = static_cast<float>(left) / static_cast<float>(srcW);
+        outCrop.v0    = static_cast<float>(top) / static_cast<float>(srcH);
+        outCrop.uSize = static_cast<float>(cw) / static_cast<float>(srcW);
+        outCrop.vSize = static_cast<float>(ch) / static_cast<float>(srcH);
+        effW = static_cast<uint32_t>(cw);
+        effH = static_cast<uint32_t>(ch);
     }
 
     switch (cfg.resolutionPreset) {
@@ -125,7 +145,7 @@ bool RecordingSession::Start(const AppConfig& config,
 
         CapturedFrameView probeFrame{};
         bool gotFrame = false;
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 45; ++i) {
             if (m_capture->GetLatestFrame(probeFrame) && probeFrame.width > 0 && probeFrame.height > 0) {
                 gotFrame = true;
                 break;
@@ -148,9 +168,8 @@ bool RecordingSession::Start(const AppConfig& config,
             return false;
         }
 
-        const char* prefix = (config.activeMode == AppMode::DiscordCall) ? "DiscordCall" : "Screen";
-        const char* ext    = (config.videoContainer == VideoContainer::MKV) ? ".mkv" : ".mp4";
-        std::filesystem::path outPath = BuildOutputPath(config.outputDirectory, prefix, ext);
+        const char* ext = (config.videoContainer == VideoContainer::MKV) ? ".mkv" : ".mp4";
+        std::filesystem::path outPath = BuildOutputPath(config.outputDirectory, "", ext);
 
         AudioRoutingConfig routing{};
         int audioTracks = 1;
@@ -166,11 +185,15 @@ bool RecordingSession::Start(const AppConfig& config,
             track0Name            = config.discordMultitrack ? "Discord" : "Discord + Mic";
             track1Name            = "Microphone";
         } else {
+            const bool winOnlyAudio = (config.captureSource == CaptureSourceType::Window) &&
+                                      config.recordWindowAudioOnly &&
+                                      (config.activeWindowPid != 0);
             routing.enableMic     = config.recordMicAudio;
-            routing.enableSystem  = config.recordSystemAudio;
-            routing.enableDiscord = config.recordDiscordAudio;
+            routing.enableSystem  = winOnlyAudio ? false : config.recordSystemAudio;
+            routing.enableDiscord = winOnlyAudio ? true  : config.recordDiscordAudio;
             routing.multitrack    = false;
             audioTracks           = (routing.enableMic || routing.enableSystem || routing.enableDiscord) ? 1 : 0;
+            track0Name            = winOnlyAudio ? "App Audio" : "Mix";
         }
 
         VideoEncoderConfig encCfg{};
@@ -204,6 +227,7 @@ bool RecordingSession::Start(const AppConfig& config,
             m_lastOutputPath = PathToUtf8(outPath);
         }
 
+        m_capture->SetHoldLastFrameOnLoss(true);
         m_clock.Start();
         if (m_audio && audioTracks > 0) {
             m_audio->BeginRecording(&m_clock, routing);
@@ -240,8 +264,8 @@ bool RecordingSession::Start(const AppConfig& config,
 
         std::filesystem::path path0;
         if (multitrack) {
-            path0 = BuildOutputPath(audioDir, "DiscordCall_Discord", ext);
-            std::filesystem::path path1 = BuildOutputPath(audioDir, "DiscordCall_Mic", ext);
+            path0 = BuildOutputPath(audioDir, "Discord", ext);
+            std::filesystem::path path1 = BuildOutputPath(audioDir, "Mic", ext);
             if (!m_audioEncoder0.Open(path0, config.voiceFormat, AudioEngine::kSampleRate,
                                       AudioEngine::kChannels, config.audioBitrateKbps) ||
                 !m_audioEncoder1.Open(path1, config.voiceFormat, AudioEngine::kSampleRate,
@@ -253,7 +277,7 @@ bool RecordingSession::Start(const AppConfig& config,
                 return false;
             }
         } else {
-            path0 = BuildOutputPath(audioDir, isDiscord ? "DiscordCall" : "Voice", ext);
+            path0 = BuildOutputPath(audioDir, "", ext);
             if (!m_audioEncoder0.Open(path0, config.voiceFormat, AudioEngine::kSampleRate,
                                       AudioEngine::kChannels, config.audioBitrateKbps)) {
                 std::lock_guard<std::mutex> lock(m_infoMutex);
@@ -302,6 +326,9 @@ void RecordingSession::Stop() {
     if (m_worker.joinable()) {
         m_worker.join();
     }
+    if (m_capture) {
+        m_capture->SetHoldLastFrameOnLoss(false);
+    }
     m_clock.Stop();
     if (m_videoEncoder) {
         m_videoEncoder->Finalize();
@@ -343,40 +370,63 @@ void RecordingSession::VideoAudioLoop(AppConfig cfg) {
     uint64_t statsPrevBytes = 0;
     int64_t lastSubmittedPtsHns = -1;
 
+    ConvertedNv12Frame lastValidNv12{};
+    bool hasLastValidNv12 = false;
+
     while (!m_stopRequested.load(std::memory_order_acquire)) {
+        // Bounded audio drain per tick prevents queue build-up from starving video cadence
         if (m_audio && m_videoEncoder) {
             AudioBlock blk{};
-            while (m_audio->PopTrack0Block(blk)) {
+            int drained0 = 0;
+            while (drained0 < 16 && m_audio->PopTrack0Block(blk)) {
                 m_videoEncoder->SubmitAudioFloatBlock(0, blk.samples, AudioBlock::kBlockFrames, blk.timestampHns);
+                ++drained0;
             }
             if (multitrack) {
-                while (m_audio->PopTrack1Block(blk)) {
+                int drained1 = 0;
+                while (drained1 < 16 && m_audio->PopTrack1Block(blk)) {
                     m_videoEncoder->SubmitAudioFloatBlock(1, blk.samples, AudioBlock::kBlockFrames, blk.timestampHns);
+                    ++drained1;
                 }
             }
         }
 
         auto now = std::chrono::steady_clock::now();
         if (!m_clock.IsPaused() && now >= nextFrameDue && m_gfx && m_capture && m_videoEncoder) {
-            CapturedFrameView frame{};
-            if (m_capture->GetLatestFrame(frame) && frame.gpuResource) {
+            ConvertedNv12Frame nv12{};
+            bool converted = false;
+
+            // Scoped lock guarantees capture ring cannot be freed/resized mid-conversion
+            m_capture->WithLatestFrame([&](const CapturedFrameView& frame) {
+                if (!frame.gpuResource || frame.width == 0 || frame.height == 0) return;
                 uint32_t outW = 0, outH = 0;
                 CropUvRect crop{};
                 ComputeOutputResolution(cfg, frame.width, frame.height, outW, outH, crop);
-
-                ConvertedNv12Frame nv12{};
                 if (m_gfx->ConvertFrameToNv12(frame, crop, nv12)) {
-                    int64_t ptsHns = m_clock.CurrentRecordingHns();
-                    if (ptsHns <= lastSubmittedPtsHns) {
-                        ptsHns = lastSubmittedPtsHns + frameDurHns;
-                    }
-                    if (m_videoEncoder->SubmitGpuNv12Frame(nv12, ptsHns, frameDurHns)) {
-                        lastSubmittedPtsHns = ptsHns;
-                        m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
-                        ++statsFrames;
-                    } else {
-                        m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
-                    }
+                    converted = true;
+                }
+            });
+
+            if (converted) {
+                lastValidNv12 = nv12;
+                hasLastValidNv12 = true;
+            } else if (hasLastValidNv12) {
+                // Window minimized or closed mid-recording: cleanly hold last frame to keep A/V sync locked
+                nv12 = lastValidNv12;
+                converted = true;
+            }
+
+            if (converted) {
+                int64_t ptsHns = m_clock.CurrentRecordingHns();
+                if (ptsHns <= lastSubmittedPtsHns) {
+                    ptsHns = lastSubmittedPtsHns + frameDurHns;
+                }
+                if (m_videoEncoder->SubmitGpuNv12Frame(nv12, ptsHns, frameDurHns)) {
+                    lastSubmittedPtsHns = ptsHns;
+                    m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                    ++statsFrames;
+                } else {
+                    m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
                 }
             }
 
@@ -467,4 +517,4 @@ void RecordingSession::AudioOnlyLoop(AppConfig, bool multitrack) {
     m_bytesWritten.store(totalBytes, std::memory_order_relaxed);
 }
 
-} // namespace verdant
+} // namespace camscreen

@@ -1,11 +1,12 @@
 #include "platform/windows/WinCaptureTargets.h"
+#include "core/BrowserDetect.h"
 
 #include <psapi.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -113,7 +114,12 @@ BOOL CALLBACK EnumWindowProc(HWND hwnd, LPARAM lParam) {
         return TRUE;
     }
 
-    info.label = info.processName.empty() ? info.title : ("[" + info.processName + "] " + info.title);
+    info.isBrowser = DetectBrowserWindow(info.processName, info.title, info.browserName, info.tabTitle);
+    if (info.isBrowser) {
+        info.label = "[" + info.browserName + "] " + info.tabTitle;
+    } else {
+        info.label = info.processName.empty() ? info.title : ("[" + info.processName + "] " + info.title);
+    }
     ctx->windows.push_back(std::move(info));
     return TRUE;
 }
@@ -164,6 +170,11 @@ std::vector<WindowInfo> CaptureTargets::EnumerateWindows(HWND excludeOwnHwnd) {
     ctx.excludeHwnd = excludeOwnHwnd;
     ctx.ownPid = GetCurrentProcessId();
     EnumWindows(EnumWindowProc, reinterpret_cast<LPARAM>(&ctx));
+    // Place browser windows first so users can immediately pick a tab
+    std::stable_sort(ctx.windows.begin(), ctx.windows.end(),
+                     [](const WindowInfo& a, const WindowInfo& b) {
+                         return a.isBrowser && !b.isBrowser;
+                     });
     return ctx.windows;
 }
 
@@ -179,4 +190,4 @@ HWND CaptureTargets::FindDiscordWindow() {
     return nullptr;
 }
 
-} // namespace verdant
+} // namespace camscreen

@@ -13,7 +13,7 @@
 #define PW_KEY_STREAM_CAPTURE_SINK "stream.capture.sink"
 #endif
 
-#ifdef VERDANT_HAS_PULSEAUDIO
+#ifdef CAMERASCREEN_HAS_PULSEAUDIO
 #include <pulse/simple.h>
 #include <pulse/error.h>
 #endif
@@ -25,7 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -155,8 +155,8 @@ bool PipeWireAudioStream::Start(bool loopback, const std::string& deviceId) {
         return true;
     }
 
-#ifdef VERDANT_HAS_PULSEAUDIO
-    VLOG_WARN("PipeWire audio unavailable; falling back to PulseAudio (%s).",
+#ifdef CAMERASCREEN_HAS_PULSEAUDIO
+    CSLOG_WARN("PipeWire audio unavailable; falling back to PulseAudio (%s).",
               loopback ? "loopback" : "mic");
     m_running.store(true, std::memory_order_release);
     m_fallbackThread = std::thread(&PipeWireAudioStream::PulseFallbackLoop, this, loopback, deviceId);
@@ -167,7 +167,7 @@ bool PipeWireAudioStream::Start(bool loopback, const std::string& deviceId) {
 }
 
 bool PipeWireAudioStream::StartPipeWire(bool loopback, const std::string& deviceId) {
-    m_loop = pw_thread_loop_new(loopback ? "verdant-pw-sys" : "verdant-pw-mic", nullptr);
+    m_loop = pw_thread_loop_new(loopback ? "camerascreen-pw-sys" : "camerascreen-pw-mic", nullptr);
     if (!m_loop) return false;
 
     pw_thread_loop_lock(m_loop);
@@ -183,7 +183,7 @@ bool PipeWireAudioStream::StartPipeWire(bool loopback, const std::string& device
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Capture",
         PW_KEY_MEDIA_ROLE, "Production",
-        PW_KEY_NODE_NAME, loopback ? "VerdantCap System Audio" : "VerdantCap Microphone",
+        PW_KEY_NODE_NAME, loopback ? "Camera-Screen System Audio" : "Camera-Screen Microphone",
         nullptr);
 
     if (loopback) {
@@ -193,7 +193,7 @@ bool PipeWireAudioStream::StartPipeWire(bool loopback, const std::string& device
         pw_properties_set(props, PW_KEY_TARGET_OBJECT, deviceId.c_str());
     }
 
-    m_stream = pw_stream_new(m_core, loopback ? "VerdantCap System" : "VerdantCap Mic", props);
+    m_stream = pw_stream_new(m_core, loopback ? "Camera-Screen System" : "Camera-Screen Mic", props);
     if (!m_stream) {
         pw_thread_loop_unlock(m_loop);
         Stop();
@@ -231,7 +231,7 @@ bool PipeWireAudioStream::StartPipeWire(bool loopback, const std::string& device
     m_running.store(true, std::memory_order_release);
     pw_thread_loop_start(m_loop);
     pw_thread_loop_unlock(m_loop);
-    VLOG_INFO("PipeWire %s audio stream started (48000 Hz stereo float32).", loopback ? "System" : "Mic");
+    CSLOG_INFO("PipeWire %s audio stream started (48000 Hz stereo float32).", loopback ? "System" : "Mic");
     return true;
 }
 
@@ -259,7 +259,7 @@ void PipeWireAudioStream::HandlePipeWireProcess() {
 }
 
 void PipeWireAudioStream::PulseFallbackLoop(bool loopback, std::string deviceId) {
-#ifdef VERDANT_HAS_PULSEAUDIO
+#ifdef CAMERASCREEN_HAS_PULSEAUDIO
     pa_sample_spec ss{};
     ss.format   = PA_SAMPLE_FLOAT32LE;
     ss.rate     = kCanonicalSampleRate;
@@ -269,12 +269,12 @@ void PipeWireAudioStream::PulseFallbackLoop(bool loopback, std::string deviceId)
     if (loopback && dev.empty()) dev = "@DEFAULT_MONITOR@";
 
     int err = 0;
-    pa_simple* pa = pa_simple_new(nullptr, "VerdantCap", PA_STREAM_RECORD,
+    pa_simple* pa = pa_simple_new(nullptr, "Camera-Screen", PA_STREAM_RECORD,
                                   dev.empty() ? nullptr : dev.c_str(),
                                   loopback ? "System Audio" : "Microphone",
                                   &ss, nullptr, nullptr, &err);
     if (!pa) {
-        VLOG_WARN("PulseAudio fallback failed: %s", pa_strerror(err));
+        CSLOG_WARN("PulseAudio fallback failed: %s", pa_strerror(err));
         return;
     }
 
@@ -331,13 +331,14 @@ std::string PipeWireDiscordCapture::StatusText() const {
     return m_statusText;
 }
 
-bool PipeWireDiscordCapture::Start(uint32_t, bool allowSystemFallback) {
+bool PipeWireDiscordCapture::Start(uint32_t targetPid, bool allowSystemFallback) {
     Stop();
     m_ring.Clear();
+    m_requestedPid  = targetPid;
     m_allowFallback = allowSystemFallback;
-    m_boundNodeId = 0;
+    m_boundNodeId   = 0;
 
-    m_loop = pw_thread_loop_new("verdant-pw-discord", nullptr);
+    m_loop = pw_thread_loop_new("camerascreen-pw-proc", nullptr);
     if (!m_loop) {
         SetStatus(ProcessLoopbackState::Error, "PipeWire недоступен");
         return false;
@@ -365,7 +366,12 @@ bool PipeWireDiscordCapture::Start(uint32_t, bool allowSystemFallback) {
     m_registryHook = new spa_hook{};
     pw_registry_add_listener(m_registry, m_registryHook, &kRegEv, this);
 
-    SetStatus(ProcessLoopbackState::SearchingDiscord, "Поиск аудиопотока Discord в PipeWire...");
+    if (m_requestedPid != 0) {
+        SetStatus(ProcessLoopbackState::SearchingDiscord,
+                  "Поиск аудиопотока процесса (PID " + std::to_string(m_requestedPid) + ")...");
+    } else {
+        SetStatus(ProcessLoopbackState::SearchingDiscord, "Поиск аудиопотока Discord в PipeWire...");
+    }
     m_running.store(true, std::memory_order_release);
     pw_thread_loop_start(m_loop);
     pw_thread_loop_unlock(m_loop);
@@ -384,21 +390,45 @@ void PipeWireDiscordCapture::OnRegistryGlobal(void* data, uint32_t id, uint32_t,
     const char* appBin  = spa_dict_lookup(props, PW_KEY_APP_PROCESS_BINARY);
     const char* nodeNm  = spa_dict_lookup(props, PW_KEY_NODE_NAME);
     const char* mediaNm = spa_dict_lookup(props, PW_KEY_MEDIA_NAME);
+    const char* pidStr  = spa_dict_lookup(props, PW_KEY_APP_PROCESS_ID);
+    const uint32_t pid  = pidStr ? static_cast<uint32_t>(std::strtoul(pidStr, nullptr, 10)) : 0;
 
-    const bool isDiscord =
-        (appName && MatchesDiscordToken(appName)) ||
-        (appBin  && MatchesDiscordToken(appBin))  ||
-        (nodeNm  && MatchesDiscordToken(nodeNm))  ||
-        (mediaNm && MatchesDiscordToken(mediaNm));
+    bool matched = false;
+    if (self->m_requestedPid != 0) {
+        if (pid != 0 && pid == self->m_requestedPid) {
+            matched = true;
+        } else {
+            std::string hint;
+            {
+                std::lock_guard<std::mutex> lk(self->m_statusMutex);
+                hint = self->m_processHint;
+            }
+            if (!hint.empty()) {
+                std::string hintLow = hint;
+                for (char& c : hintLow) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                auto containsHint = [&](const char* s) {
+                    if (!s || !*s) return false;
+                    std::string low(s);
+                    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    return low.find(hintLow) != std::string::npos || hintLow.find(low) != std::string::npos;
+                };
+                matched = containsHint(appBin) || containsHint(appName) || containsHint(nodeNm);
+            }
+        }
+    } else {
+        matched =
+            (appName && MatchesDiscordToken(appName)) ||
+            (appBin  && MatchesDiscordToken(appBin))  ||
+            (nodeNm  && MatchesDiscordToken(nodeNm))  ||
+            (mediaNm && MatchesDiscordToken(mediaNm));
+    }
 
-    if (!isDiscord) return;
+    if (!matched) return;
     if (self->m_boundNodeId == id && self->m_stream != nullptr) return;
 
     const char* serialStr = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
-    const char* pidStr    = spa_dict_lookup(props, PW_KEY_APP_PROCESS_ID);
-    const uint32_t pid    = pidStr ? static_cast<uint32_t>(std::strtoul(pidStr, nullptr, 10)) : 0;
     const std::string targetObj = serialStr ? serialStr : std::to_string(id);
-    const std::string label     = appName ? appName : (appBin ? appBin : "Discord");
+    const std::string label     = appName ? appName : (appBin ? appBin : "Process");
 
     self->m_boundNodeId = id;
     self->ConnectStreamToNode(targetObj, label, pid);
@@ -422,12 +452,12 @@ void PipeWireDiscordCapture::ConnectStreamToNode(const std::string& targetSerial
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Capture",
         PW_KEY_MEDIA_ROLE, "Communication",
-        PW_KEY_NODE_NAME, "VerdantCap Discord Capture",
+        PW_KEY_NODE_NAME, "Camera-Screen Discord Capture",
         PW_KEY_TARGET_OBJECT, targetSerialOrName.c_str(),
         PW_KEY_STREAM_CAPTURE_SINK, "true",
         nullptr);
 
-    m_stream = pw_stream_new(m_core, "VerdantCap Discord", props);
+    m_stream = pw_stream_new(m_core, "Camera-Screen Discord", props);
     if (!m_stream) return;
 
     static const struct pw_stream_events kEv = []() {
@@ -452,7 +482,7 @@ void PipeWireDiscordCapture::ConnectStreamToNode(const std::string& targetSerial
         std::string msg = "PipeWire: " + label;
         if (pid > 0) msg += " (PID " + std::to_string(pid) + ")";
         SetStatus(ProcessLoopbackState::ActiveProcessLoopback, msg);
-        VLOG_INFO("PipeWire isolated Discord capture attached: %s (target=%s)", label.c_str(), targetSerialOrName.c_str());
+        CSLOG_INFO("PipeWire isolated Discord capture attached: %s (target=%s)", label.c_str(), targetSerialOrName.c_str());
     }
 }
 
@@ -507,4 +537,4 @@ void PipeWireDiscordCapture::Stop() {
     SetStatus(ProcessLoopbackState::Idle, "Ожидание Discord в PipeWire...");
 }
 
-} // namespace verdant
+} // namespace camscreen

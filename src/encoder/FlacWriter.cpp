@@ -5,7 +5,7 @@
 #include <cstring>
 #include <filesystem>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -509,4 +509,4 @@ void FlacWriter::Close() {
     m_file.close();
 }
 
-} // namespace verdant
+} // namespace camscreen

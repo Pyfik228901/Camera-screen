@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class WasapiCapture final : public IAudioStreamCapture {
 public:
@@ -44,4 +44,4 @@ private:
     std::string m_activeDeviceName;
 };
 
-} // namespace verdant
+} // namespace camscreen

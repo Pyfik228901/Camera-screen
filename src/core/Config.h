@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 struct AppConfig {
     // Active UI mode
@@ -17,6 +17,16 @@ struct AppConfig {
     int monitorIndex = 0;
     bool captureCursor = true;
     CaptureRegion region{};
+
+    // Browser / Window tab capture options
+    bool cropBrowserHeader     = false;
+    int  browserCropTop        = 88;
+    int  browserCropBottom     = 0;
+    int  browserCropLeft       = 0;
+    int  browserCropRight      = 0;
+    bool recordWindowAudioOnly = false;
+    uint32_t activeWindowPid   = 0; // Runtime PID of selected window/browser (not persisted)
+    std::string activeWindowProcessName; // Runtime process name for Linux PipeWire matching
 
     // Screen audio routing
     bool recordSystemAudio  = true;
@@ -67,6 +77,38 @@ struct AppConfig {
     HotkeyBinding hotkeyPause  { kModNone, kKeyF10 };
     HotkeyBinding hotkeyMute   { kModNone, kKeyF8  };
 
+    // UI Sound Engine
+    bool          uiSoundsEnabled = true;
+    float         uiSoundsVolume  = 0.55f; // 0.0 .. 1.0
+    UiSoundPreset uiSoundPreset   = UiSoundPreset::SoftMechanical;
+
+    // Custom Background
+    std::string bgImagePath;
+    BgScaleMode bgScaleMode   = BgScaleMode::Cover;
+    float       bgDimming     = 0.45f; // 0.0 .. 0.90
+    float       bgCardOpacity = 0.88f; // 0.25 .. 1.0
+    float       bgBlurAmount  = 0.0f;  // 0.0 .. 1.0
+
+    // Theme Colors & Animated Theme Engine
+    ThemePreset   themePreset   = ThemePreset::EmeraldGreen;
+    RgbColor      accentPrimary   { 16.0f / 255.0f, 185.0f / 255.0f, 129.0f / 255.0f };
+    RgbColor      accentSecondary {  0.0f / 255.0f, 230.0f / 255.0f, 118.0f / 255.0f };
+    RgbColor      panelColor      { 17.0f / 255.0f,  29.0f / 255.0f,  22.0f / 255.0f };
+    RgbColor      textColor       {232.0f / 255.0f, 245.0f / 255.0f, 236.0f / 255.0f };
+    ThemeAnimMode themeAnimMode       = ThemeAnimMode::Static;
+    float         themeAnimSpeed      = 1.0f; // 0.1 .. 3.0
+    float         themeAnimSaturation = 1.0f; // 0.2 .. 1.5
+    float         themeAnimBrightness = 1.0f; // 0.5 .. 1.4
+    RgbColor      gradColor1 { 16.0f / 255.0f, 185.0f / 255.0f, 129.0f / 255.0f };
+    RgbColor      gradColor2 {  6.0f / 255.0f, 182.0f / 255.0f, 212.0f / 255.0f };
+    RgbColor      gradColor3 {139.0f / 255.0f,  92.0f / 255.0f, 246.0f / 255.0f };
+    bool          gradUse3Colors = false;
+    bool          animZoneButtons     = true;
+    bool          animZoneCardBorders = true;
+    bool          animZoneTitlebar    = true;
+    bool          animZoneVisualizer  = true;
+
+    void ResetAppearanceDefaults();
     bool Load(const std::filesystem::path& path,
               const std::string& defaultVideoDir,
               const std::string& defaultAudioDir);
@@ -74,4 +116,4 @@ struct AppConfig {
     void Sanitize(const std::string& defaultVideoDir, const std::string& defaultAudioDir);
 };
 
-} // namespace verdant
+} // namespace camscreen

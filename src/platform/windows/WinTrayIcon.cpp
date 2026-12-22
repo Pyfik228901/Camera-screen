@@ -2,7 +2,7 @@
 #include "core/Logger.h"
 #include <cwchar>
 
-namespace verdant {
+namespace camscreen {
 
 TrayIcon::~TrayIcon() {
     Shutdown();
@@ -17,13 +17,13 @@ bool TrayIcon::Initialize(HWND hwnd, HICON icon) {
     m_nid.hWnd = hwnd;
     m_nid.uID = 1;
     m_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    m_nid.uCallbackMessage = WM_VERDANT_TRAY;
+    m_nid.uCallbackMessage = WM_CAMERASCREEN_TRAY;
     m_nid.hIcon = icon;
-    std::wcsncpy(m_nid.szTip, L"VerdantCap — Готов к записи", _countof(m_nid.szTip) - 1);
+    std::wcsncpy(m_nid.szTip, L"Camera-Screen — Готов к записи", _countof(m_nid.szTip) - 1);
 
     m_added = Shell_NotifyIconW(NIM_ADD, &m_nid) != FALSE;
     if (!m_added) {
-        VLOG_WARN("Shell_NotifyIconW(NIM_ADD) failed (err=%lu, icon=%p).", GetLastError(), static_cast<void*>(icon));
+        CSLOG_WARN("Shell_NotifyIconW(NIM_ADD) failed (err=%lu, icon=%p).", GetLastError(), static_cast<void*>(icon));
     }
     return m_added;
 }
@@ -48,7 +48,7 @@ void TrayIcon::ShowContextMenu(bool isRecording, bool isPaused, bool isMicMuted)
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
 
-    AppendMenuW(menu, MF_STRING, kTrayCmdRestore, L"Показать VerdantCap");
+    AppendMenuW(menu, MF_STRING, kTrayCmdRestore, L"Показать Camera-Screen");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayCmdRecord,
                 isRecording ? L"Остановить запись" : L"Начать запись");
@@ -70,4 +70,4 @@ void TrayIcon::ShowContextMenu(bool isRecording, bool isPaused, bool isMicMuted)
     DestroyMenu(menu);
 }
 
-} // namespace verdant
+} // namespace camscreen

@@ -6,7 +6,7 @@
 #include <vector>
 #include <algorithm>
 
-namespace verdant {
+namespace camscreen {
 
 // Wait-free Single-Producer Single-Consumer (SPSC) lock-free ring buffer.
 // Capacity is always rounded up to a power of two for fast bitmask indexing.
@@ -83,4 +83,4 @@ private:
     alignas(64) std::atomic<size_t> m_readPos{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class VulkanGraphicsBackend;
 
@@ -31,6 +31,7 @@ public:
 
     void SetCursorEnabled(bool enabled) { m_captureCursor.store(enabled, std::memory_order_relaxed); }
     bool IsRunning() const { return m_running.load(std::memory_order_acquire); }
+    WindowCaptureStatus TargetWindowStatus() const { return m_windowStatus.load(std::memory_order_acquire); }
 
 private:
     void CaptureLoop(bool isWindow, int32_t x, int32_t y, uint32_t w, uint32_t h, uint64_t targetWin);
@@ -41,6 +42,7 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_captureCursor{true};
+    std::atomic<WindowCaptureStatus> m_windowStatus{WindowCaptureStatus::Ok};
 };
 
-} // namespace verdant
+} // namespace camscreen

@@ -10,10 +10,10 @@
 
 struct DBusConnection;
 
-namespace verdant {
+namespace camscreen {
 
 // Native Linux system integration:
-// - XDG Base Directory paths (~/.config/verdantcap/config.json, ~/Videos, ~/Music)
+// - XDG Base Directory paths (~/.config/camera-screen/config.json, ~/Videos, ~/Music)
 // - D-Bus StatusNotifierItem (SNI) tray icon with ARGB32 IconPixmap from assets/app_icon.png
 // - Global hotkeys via XDG Desktop Portal GlobalShortcuts (Wayland) + XGrabKey fallback (X11)
 // - Safe execvp xdg-open and zenity/kdialog folder browser
@@ -44,6 +44,8 @@ public:
 
     void OpenDirectoryInFileManager(const std::filesystem::path& dir) override;
     bool BrowseForFolder(const std::string& titleUtf8, std::string& outFolderUtf8) override;
+    bool BrowseForImageFile(const std::string& titleUtf8, std::string& outFileUtf8) override;
+    void PlayPcmSoundAsync(const int16_t* stereoPcm, size_t frameCount, uint32_t sampleRate) override;
 
     bool IsWaylandSession() const override { return m_isWayland; }
     bool IsLinux() const override { return true; }
@@ -70,11 +72,11 @@ private:
     std::string       m_portalShortcutSession;
     RgbaImage         m_trayIconRgba;
     mutable std::mutex m_tipMutex;
-    std::string       m_trayTooltip = "VerdantCap — Готов к записи";
+    std::string       m_trayTooltip = "Camera-Screen — Готов к записи";
 
     // X11 XGrabKey fallback thread
     std::thread       m_x11HkThread;
     std::atomic<bool> m_x11HkRunning{false};
 };
 
-} // namespace verdant
+} // namespace camscreen

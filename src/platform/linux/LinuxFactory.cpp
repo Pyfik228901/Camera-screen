@@ -10,7 +10,7 @@
 #include <X11/Xlib.h>
 #include <pipewire/pipewire.h>
 
-namespace verdant {
+namespace camscreen {
 
 bool PlatformRuntimeInit() {
     XInitThreads();
@@ -56,4 +56,4 @@ std::unique_ptr<IPlatformSystem> CreatePlatformSystem() {
     return std::make_unique<LinuxPlatformSystem>();
 }
 
-} // namespace verdant
+} // namespace camscreen

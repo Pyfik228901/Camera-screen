@@ -13,16 +13,16 @@ for %%A in (%*) do (
 )
 
 echo ============================================================================
-echo  VerdantCap - Windows Installer Builder (CMake + Inno Setup 6)
+echo  Camera-Screen - Windows Installer Builder (CMake + Inno Setup 6)
 echo ============================================================================
 echo.
 
 if "%SKIP_BUILD%"=="0" (
     where cmake >nul 2>&1
     if errorlevel 1 (
-        echo [INFO] CMake not found in PATH; checking for an existing VerdantCap.exe...
+        echo [INFO] CMake not found in PATH; checking for an existing Camera-Screen.exe...
     ) else (
-        echo [1/2] Building VerdantCap ^(Release^)...
+        echo [1/2] Building Camera-Screen ^(Release^)...
         if exist "%ROOT_DIR%\build\CMakeCache.txt" (
             cmake --build "%ROOT_DIR%\build" --config Release -j
             if errorlevel 1 (
@@ -52,16 +52,16 @@ if "%SKIP_BUILD%"=="0" (
 )
 
 set "BUILD_DIR="
-if exist "%ROOT_DIR%\build-msvc\Release\VerdantCap.exe" set "BUILD_DIR=%ROOT_DIR%\build-msvc\Release"
-if not defined BUILD_DIR if exist "%ROOT_DIR%\build\Release\VerdantCap.exe" set "BUILD_DIR=%ROOT_DIR%\build\Release"
-if not defined BUILD_DIR if exist "%ROOT_DIR%\build\VerdantCap.exe" set "BUILD_DIR=%ROOT_DIR%\build"
+if exist "%ROOT_DIR%\build-msvc\Release\Camera-Screen.exe" set "BUILD_DIR=%ROOT_DIR%\build-msvc\Release"
+if not defined BUILD_DIR if exist "%ROOT_DIR%\build\Release\Camera-Screen.exe" set "BUILD_DIR=%ROOT_DIR%\build\Release"
+if not defined BUILD_DIR if exist "%ROOT_DIR%\build\Camera-Screen.exe" set "BUILD_DIR=%ROOT_DIR%\build"
 
 if not defined BUILD_DIR (
-    echo [ERROR] VerdantCap.exe not found in build\, build\Release\, or build-msvc\Release\.
+    echo [ERROR] Camera-Screen.exe not found in build\, build\Release\, or build-msvc\Release\.
     echo         Build the Release target first with CMake.
     goto :fail
 )
-echo [OK] Found binary: "%BUILD_DIR%\VerdantCap.exe"
+echo [OK] Found binary: "%BUILD_DIR%\Camera-Screen.exe"
 echo.
 
 echo [2/2] Locating Inno Setup 6 ^(ISCC.exe^)...
@@ -83,7 +83,7 @@ if not defined ISCC (
 echo [OK] Using compiler: "%ISCC%"
 echo.
 
-"%ISCC%" "/DBuildDir=%BUILD_DIR%" "%ROOT_DIR%\installer\VerdantCap.iss"
+"%ISCC%" "/DBuildDir=%BUILD_DIR%" "%ROOT_DIR%\installer\Camera-Screen.iss"
 if errorlevel 1 (
     echo [ERROR] Inno Setup compilation failed.
     goto :fail
@@ -92,7 +92,7 @@ if errorlevel 1 (
 echo.
 echo ============================================================================
 echo  SUCCESS! Installer created in:
-echo    "%ROOT_DIR%\dist\VerdantCap-Setup-1.0.0-win64.exe"
+echo    "%ROOT_DIR%\dist\Camera-Screen-Setup-1.1.0-win64.exe"
 echo ============================================================================
 call :maybe_pause
 exit /b 0

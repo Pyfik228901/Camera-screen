@@ -8,7 +8,7 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
-namespace verdant {
+namespace camscreen {
 
 // Windows Media Foundation compressed audio writer (.m4a AAC).
 class WinCompressedAudioWriter final : public ICompressedAudioWriter {
@@ -33,4 +33,4 @@ private:
     uint64_t m_approxBytes = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

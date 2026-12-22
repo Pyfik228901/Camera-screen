@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 AudioEngine::~AudioEngine() {
     Shutdown();
@@ -26,6 +26,8 @@ bool AudioEngine::Initialize(const AppConfig& config) {
     m_curMicId = config.micDeviceId;
     m_curRenderId = config.renderDeviceId;
     m_discordFallback = config.discordAllowFallback;
+    m_curProcessPid = 0;
+    m_curProcessHint.clear();
 
     if (m_micCap) m_micCap->Start(false, m_curMicId);
     if (m_sysCap) m_sysCap->Start(true, m_curRenderId);
@@ -34,7 +36,7 @@ bool AudioEngine::Initialize(const AppConfig& config) {
 
     m_running.store(true, std::memory_order_release);
     m_mixerThread = std::thread(&AudioEngine::MixerLoop, this);
-    VLOG_INFO("AudioEngine initialized (48000 Hz stereo float32).");
+    CSLOG_INFO("AudioEngine initialized (48000 Hz stereo float32).");
     return true;
 }
 
@@ -48,6 +50,8 @@ void AudioEngine::Shutdown() {
         m_discordCap->Stop();
     }
     m_discordRunning = false;
+    m_curProcessPid = 0;
+    m_curProcessHint.clear();
     if (m_sysCap) m_sysCap->Stop();
     if (m_micCap) m_micCap->Stop();
 }
@@ -73,6 +77,16 @@ std::vector<AudioDeviceInfo> AudioEngine::GetRenderDevices() const {
     return m_renderDevices;
 }
 
+float AudioEngine::CurrentReactiveAudioLevel() const {
+    const auto mic = m_micProc.GetMeter();
+    const auto sys = m_sysProc.GetMeter();
+    const auto dsc = m_discordProc.GetMeter();
+    auto dbToNorm = [](float db) {
+        return std::clamp((db + 55.0f) / 50.0f, 0.0f, 1.0f);
+    };
+    return std::max({ dbToNorm(mic.rmsDb), dbToNorm(sys.rmsDb), dbToNorm(dsc.rmsDb) });
+}
+
 void AudioEngine::ApplyConfig(const AppConfig& config) {
     m_micProc.SetGainDb(config.micGainDb);
     m_micProc.SetNoiseGate(config.noiseGateEnabled, config.noiseGateThresholdDb);
@@ -92,19 +106,42 @@ void AudioEngine::ApplyConfig(const AppConfig& config) {
         }
     }
 
-    const bool needDiscord = (config.activeMode == AppMode::DiscordCall) ||
-                             (config.activeMode == AppMode::Screen && config.recordDiscordAudio);
-    if (needDiscord && (!m_discordRunning || m_discordFallback != config.discordAllowFallback)) {
-        StartDiscordMonitor(config.discordAllowFallback);
-    } else if (!needDiscord && m_discordRunning && !m_recording.load(std::memory_order_acquire)) {
+    const bool wantWindowProcess =
+        (config.activeMode == AppMode::Screen) &&
+        (config.captureSource == CaptureSourceType::Window) &&
+        config.recordWindowAudioOnly &&
+        (config.activeWindowPid != 0);
+
+    const bool wantDiscord =
+        (config.activeMode == AppMode::DiscordCall) ||
+        (config.activeMode == AppMode::Screen && config.recordDiscordAudio && !wantWindowProcess);
+
+    if (wantWindowProcess) {
+        if (!m_discordRunning || m_curProcessPid != config.activeWindowPid ||
+            m_curProcessHint != config.activeWindowProcessName ||
+            m_discordFallback != config.discordAllowFallback) {
+            StartProcessMonitor(config.activeWindowPid, config.activeWindowProcessName, config.discordAllowFallback);
+        }
+    } else if (wantDiscord) {
+        if (!m_discordRunning || m_curProcessPid != 0 || m_discordFallback != config.discordAllowFallback) {
+            StartDiscordMonitor(config.discordAllowFallback);
+        }
+    } else if (m_discordRunning && !m_recording.load(std::memory_order_acquire)) {
         StopDiscordMonitor();
     }
 }
 
 void AudioEngine::StartDiscordMonitor(bool allowFallback) {
+    StartProcessMonitor(0, "", allowFallback);
+}
+
+void AudioEngine::StartProcessMonitor(uint32_t targetPid, const std::string& processName, bool allowFallback) {
     m_discordFallback = allowFallback;
+    m_curProcessPid = targetPid;
+    m_curProcessHint = processName;
     if (m_discordCap) {
-        m_discordCap->Start(0, allowFallback);
+        m_discordCap->SetTargetProcessHint(processName);
+        m_discordCap->Start(targetPid, allowFallback);
         m_discordRunning = true;
     }
 }
@@ -114,6 +151,8 @@ void AudioEngine::StopDiscordMonitor() {
         m_discordCap->Stop();
     }
     m_discordRunning = false;
+    m_curProcessPid = 0;
+    m_curProcessHint.clear();
 }
 
 void AudioEngine::BeginRecording(const MasterClock* clock, const AudioRoutingConfig& routing) {
@@ -137,14 +176,38 @@ void AudioEngine::EndRecording() {
 void AudioEngine::MixerLoop() {
     constexpr uint32_t kBlockFrames = AudioBlock::kBlockFrames;
     constexpr uint32_t kBlockFloats = AudioBlock::kBlockFloats;
+    constexpr uint32_t kFadeFrames  = 240; // 5 ms anti-click ramp
 
     float micBuf[kBlockFloats]{};
     float sysBuf[kBlockFloats]{};
     float discBuf[kBlockFloats]{};
 
     int64_t nextAudioPtsHns = 0;
+    int64_t recordedFrames = 0;
     bool wasRecording = false;
+    bool wasActiveAudio = false;
+    float fadeGain = 0.0f;
     auto nextTick = std::chrono::steady_clock::now();
+
+    auto applyAntiClickFade = [](float* interleaved, uint32_t frames, float& gain, float targetGain) {
+        if (std::fabs(gain - targetGain) < 1e-4f) {
+            if (targetGain < 1e-4f) {
+                std::memset(interleaved, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+            }
+            gain = targetGain;
+            return;
+        }
+        const float step = (targetGain - gain) / static_cast<float>(kFadeFrames);
+        for (uint32_t f = 0; f < frames; ++f) {
+            if ((step > 0.0f && gain < targetGain) || (step < 0.0f && gain > targetGain)) {
+                gain = std::clamp(gain + step, 0.0f, 1.0f);
+            } else {
+                gain = targetGain;
+            }
+            interleaved[f * 2 + 0] *= gain;
+            interleaved[f * 2 + 1] *= gain;
+        }
+    };
 
     while (m_running.load(std::memory_order_acquire)) {
         nextTick += std::chrono::milliseconds(10);
@@ -163,6 +226,13 @@ void AudioEngine::MixerLoop() {
 
         size_t micRead = m_micCap ? m_micCap->PopSamples(micBuf, kBlockFloats) : 0;
         if (micRead < kBlockFloats) {
+            // Short fade-out at underrun boundary to prevent pops on mic unplug
+            if (micRead >= 16) {
+                for (size_t i = 0; i < 16; ++i) {
+                    const float g = 1.0f - static_cast<float>(i) / 16.0f;
+                    micBuf[micRead - 16 + i] *= g;
+                }
+            }
             std::memset(micBuf + micRead, 0, (kBlockFloats - micRead) * sizeof(float));
         }
 
@@ -197,13 +267,30 @@ void AudioEngine::MixerLoop() {
             }
             if (!wasRecording) {
                 nextAudioPtsHns = 0;
+                recordedFrames = 0;
+                fadeGain = 0.0f;
                 wasRecording = true;
+                wasActiveAudio = false;
             }
 
-            if (clk && clk->IsRunning() && !clk->IsPaused()) {
+            const bool activeNow = (clk && clk->IsRunning() && !clk->IsPaused());
+            if (activeNow) {
                 const int64_t clockHns = clk->CurrentRecordingHns();
-                if (std::llabs(clockHns - nextAudioPtsHns) > 800000LL) {
-                    nextAudioPtsHns = clockHns;
+                // Keep exact sample-accurate monotonic PTS; only resync on large pause/resume jump (>250ms)
+                if (!wasActiveAudio) {
+                    fadeGain = 0.0f;
+                    if (clockHns > nextAudioPtsHns + 2500000LL) {
+                        nextAudioPtsHns = clockHns;
+                    }
+                    wasActiveAudio = true;
+                } else {
+                    const int64_t exactPts = (recordedFrames * 10000000LL) / kSampleRate;
+                    if (std::llabs(clockHns - exactPts) > 2500000LL) {
+                        nextAudioPtsHns = clockHns;
+                        recordedFrames = (nextAudioPtsHns * kSampleRate) / 10000000LL;
+                    } else {
+                        nextAudioPtsHns = exactPts;
+                    }
                 }
 
                 AudioBlock b0{};
@@ -216,6 +303,8 @@ void AudioEngine::MixerLoop() {
                         if (route.enableSystem)  v += sysBuf[i];
                         b0.samples[i] = std::clamp(v, -1.0f, 1.0f);
                     }
+                    float g0 = fadeGain;
+                    applyAntiClickFade(b0.samples, kBlockFrames, g0, 1.0f);
                     m_track0Out.Push(&b0, 1);
 
                     AudioBlock b1{};
@@ -223,6 +312,7 @@ void AudioEngine::MixerLoop() {
                     if (route.enableMic) {
                         std::memcpy(b1.samples, micBuf, sizeof(b1.samples));
                     }
+                    applyAntiClickFade(b1.samples, kBlockFrames, fadeGain, 1.0f);
                     m_track1Out.Push(&b1, 1);
                 } else {
                     for (uint32_t i = 0; i < kBlockFloats; ++i) {
@@ -233,12 +323,43 @@ void AudioEngine::MixerLoop() {
                         if (std::fabs(v) > 0.95f) v = std::tanh(v);
                         b0.samples[i] = v;
                     }
+                    applyAntiClickFade(b0.samples, kBlockFrames, fadeGain, 1.0f);
                     m_track0Out.Push(&b0, 1);
                 }
-                nextAudioPtsHns += 100000LL;
+                recordedFrames += kBlockFrames;
+                nextAudioPtsHns = (recordedFrames * 10000000LL) / kSampleRate;
+            } else if (wasActiveAudio) {
+                // Smooth 5 ms fade-out block on Pause transition so no click occurs in the stream
+                AudioBlock tail0{};
+                tail0.timestampHns = nextAudioPtsHns;
+                for (uint32_t i = 0; i < kBlockFloats; ++i) {
+                    float v = 0.0f;
+                    if (route.enableMic && !route.multitrack) v += micBuf[i];
+                    if (route.enableSystem)  v += sysBuf[i];
+                    if (route.enableDiscord) v += discBuf[i];
+                    tail0.samples[i] = std::clamp(v, -1.0f, 1.0f);
+                }
+                float g0 = fadeGain;
+                applyAntiClickFade(tail0.samples, kBlockFrames, g0, 0.0f);
+                m_track0Out.Push(&tail0, 1);
+
+                if (route.multitrack) {
+                    AudioBlock tail1{};
+                    tail1.timestampHns = nextAudioPtsHns;
+                    if (route.enableMic) std::memcpy(tail1.samples, micBuf, sizeof(tail1.samples));
+                    applyAntiClickFade(tail1.samples, kBlockFrames, fadeGain, 0.0f);
+                    m_track1Out.Push(&tail1, 1);
+                } else {
+                    fadeGain = 0.0f;
+                }
+                recordedFrames += kBlockFrames;
+                nextAudioPtsHns = (recordedFrames * 10000000LL) / kSampleRate;
+                wasActiveAudio = false;
             }
         } else {
             wasRecording = false;
+            wasActiveAudio = false;
+            fadeGain = 0.0f;
         }
 
         auto now = std::chrono::steady_clock::now();
@@ -250,4 +371,4 @@ void AudioEngine::MixerLoop() {
     }
 }
 
-} // namespace verdant
+} // namespace camscreen

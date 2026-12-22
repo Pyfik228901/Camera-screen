@@ -4,7 +4,7 @@
 #include "platform/windows/WinCompat.h"
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 class HotkeyManager {
 public:
@@ -26,4 +26,4 @@ private:
     bool m_registered[4]{};
 };
 
-} // namespace verdant
+} // namespace camscreen

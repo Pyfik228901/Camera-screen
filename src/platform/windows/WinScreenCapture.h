@@ -13,7 +13,7 @@
 #include <string>
 #include <thread>
 
-namespace verdant {
+namespace camscreen {
 
 class WinScreenCapture final : public IScreenCapture {
 public:
@@ -33,6 +33,13 @@ public:
     void SetCursorEnabled(bool enabled) override;
 
     bool GetLatestFrame(CapturedFrameView& outFrame) const override;
+    bool WithLatestFrame(const std::function<void(const CapturedFrameView&)>& fn) const override;
+    WindowCaptureStatus TargetWindowStatus() const override {
+        return m_windowStatus.load(std::memory_order_acquire);
+    }
+    void SetHoldLastFrameOnLoss(bool hold) override {
+        m_holdLastFrameOnLoss.store(hold, std::memory_order_release);
+    }
     bool SelectRegionOnMonitor(const MonitorInfo& monitor, CaptureRegion& outRegion) override;
 
     bool IsCapturing() const override { return m_running.load(std::memory_order_acquire); }
@@ -91,6 +98,8 @@ private:
     std::thread m_thread;
     std::atomic<bool>  m_running{false};
     std::atomic<float> m_captureFps{0.0f};
+    std::atomic<WindowCaptureStatus> m_windowStatus{WindowCaptureStatus::Ok};
+    std::atomic<bool>  m_holdLastFrameOnLoss{false};
 };
 
-} // namespace verdant
+} // namespace camscreen

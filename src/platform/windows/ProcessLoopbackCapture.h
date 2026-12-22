@@ -10,7 +10,7 @@
 #include <string>
 #include <thread>
 
-namespace verdant {
+namespace camscreen {
 
 struct DiscordProcessInfo {
     DWORD rootPid = 0;
@@ -26,6 +26,10 @@ public:
     static DiscordProcessInfo DetectDiscordProcess();
 
     bool Start(uint32_t targetPid = 0, bool allowSystemFallback = true) override;
+    void SetTargetProcessHint(const std::string& processName) override {
+        std::lock_guard<std::mutex> lock(m_statusMutex);
+        m_processHint = processName;
+    }
     void Stop() override;
 
     bool IsRunning() const override { return m_running.load(std::memory_order_acquire); }
@@ -42,7 +46,7 @@ public:
 private:
     void WorkerLoop(DWORD requestedPid, bool allowSystemFallback);
     HRESULT ActivateProcessAudioClient(DWORD pid, IAudioClient** outClient);
-    bool RunAudioClientLoop(IAudioClient* client, bool isProcessLoopback);
+    bool RunAudioClientLoop(IAudioClient* client, bool isProcessLoopback, DWORD monitorPid);
 
     LockFreeRingBuffer<float> m_ring{262144};
     std::thread m_thread;
@@ -52,6 +56,7 @@ private:
 
     mutable std::mutex m_statusMutex;
     std::string m_statusText = "Ожидание Discord.exe...";
+    std::string m_processHint;
 };
 
-} // namespace verdant
+} // namespace camscreen

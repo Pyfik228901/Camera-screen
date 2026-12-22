@@ -6,7 +6,7 @@ extern "C" {
 #include <libavutil/version.h>
 }
 
-namespace verdant {
+namespace camscreen {
 
 FFmpegAudioEncoder::~FFmpegAudioEncoder() {
     Close();
@@ -174,4 +174,4 @@ void FFmpegAudioEncoder::Close() {
     m_open = false;
 }
 
-} // namespace verdant
+} // namespace camscreen

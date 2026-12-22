@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <memory>
 
-namespace verdant {
+namespace camscreen {
 
 // Cross-platform streaming audio file encoder supporting WAV, native RFC 9639 FLAC,
 // and platform compressed formats (AAC .m4a via Media Foundation / FFmpeg, OGG Opus/Vorbis via FFmpeg).
@@ -37,4 +37,4 @@ private:
     std::unique_ptr<ICompressedAudioWriter> m_compressed;
 };
 
-} // namespace verdant
+} // namespace camscreen

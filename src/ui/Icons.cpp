@@ -5,7 +5,7 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -215,8 +215,9 @@ bool UiWidgets::CapsuleToggle(const char* id, bool* value, float dpiScale) {
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    ImVec4 bgOff = EmeraldPalette::BgInput;
-    ImVec4 bgOn  = hovered ? EmeraldPalette::AccentHover : EmeraldPalette::Accent;
+    const auto& P = Theme::Current();
+    ImVec4 bgOff = P.BgInput;
+    ImVec4 bgOn  = hovered ? P.ButtonHover : P.ButtonAccent;
     ImVec4 bg(
         bgOff.x + (bgOn.x - bgOff.x) * t,
         bgOff.y + (bgOn.y - bgOff.y) * t,
@@ -225,13 +226,13 @@ bool UiWidgets::CapsuleToggle(const char* id, bool* value, float dpiScale) {
 
     dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), ToU32(bg), radius);
     dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h),
-                ToU32(t > 0.5f ? EmeraldPalette::AccentHover : EmeraldPalette::BorderBright), radius, 0, 1.0f);
+                ToU32(t > 0.5f ? P.ButtonHover : P.BorderBright), radius, 0, 1.0f);
 
     const float pad = 3.0f * dpiScale;
     const float knobR = radius - pad;
     const float knobX = pos.x + radius + t * (w - h);
     const float knobY = pos.y + radius;
-    dl->AddCircleFilled(ImVec2(knobX, knobY), knobR, ToU32(EmeraldPalette::TextPrimary), 20);
+    dl->AddCircleFilled(ImVec2(knobX, knobY), knobR, ToU32(P.TextPrimary), 20);
     return clicked;
 }
 
@@ -273,9 +274,10 @@ bool UiWidgets::CapsuleButton(const char* id, const char* label, VectorIcon icon
         col.x *= 0.88f; col.y *= 0.88f; col.z *= 0.88f;
     }
 
+    const auto& P = Theme::Current();
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), ToU32(col), radius);
     dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y),
-                ToU32(EmeraldPalette::TextPrimary, 0.14f + 0.15f * hAnim), radius, 0, 1.0f);
+                ToU32(P.TextPrimary, 0.14f + 0.15f * hAnim), radius, 0, 1.0f);
 
     const float iconSize = 15.0f * dpiScale;
     const float gap = 8.0f * dpiScale;
@@ -295,12 +297,13 @@ bool UiWidgets::IconButton(const char* id, VectorIcon icon, float boxSize,
     bool clicked = ImGui::InvisibleButton(id, ImVec2(boxSize, boxSize));
     bool hovered = ImGui::IsItemHovered();
 
+    const auto& P = Theme::Current();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (hovered) {
         dl->AddRectFilled(pos, ImVec2(pos.x + boxSize, pos.y + boxSize), ToU32(hoverBg), boxSize * 0.5f);
     }
     ImVec2 center(pos.x + boxSize * 0.5f, pos.y + boxSize * 0.5f);
-    DrawIcon(dl, icon, center, boxSize * 0.44f, ToU32(hovered ? EmeraldPalette::TextPrimary : iconCol), 1.6f * dpiScale);
+    DrawIcon(dl, icon, center, boxSize * 0.44f, ToU32(hovered ? P.TextPrimary : iconCol), 1.6f * dpiScale);
 
     if (hovered && tooltip && tooltip[0] != '\0') {
         ImGui::SetTooltip("%s", tooltip);
@@ -322,35 +325,35 @@ bool UiWidgets::NavModeButton(const char* id, const char* label, VectorIcon icon
     a += (target - a) * (1.0f - std::exp(-15.0f * dt));
     if (std::fabs(target - a) < 0.002f) a = target;
 
+    const auto& P = Theme::Current();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float radius = height * 0.5f;
 
     if (a > 0.01f) {
-        ImVec4 bg = active ? ImVec4(0.063f, 0.725f, 0.506f, 0.16f * a)
-                           : ImVec4(0.137f, 0.239f, 0.180f, 0.45f * a);
+        ImVec4 bg = active ? ImVec4(P.ButtonAccent.x, P.ButtonAccent.y, P.ButtonAccent.z, 0.18f * a)
+                           : ImVec4(P.Border.x, P.Border.y, P.Border.z, 0.45f * a);
         dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), ToU32(bg), radius);
         if (active) {
             dl->AddRect(pos, ImVec2(pos.x + width, pos.y + height),
-                        ToU32(EmeraldPalette::Accent, 0.45f * a), radius, 0, 1.0f);
-            // Glowing emerald indicator pill on the left edge
+                        ToU32(P.ButtonAccent, 0.52f * a), radius, 0, 1.0f);
             float barH = height * 0.48f * a;
             float cy = pos.y + height * 0.5f;
             dl->AddRectFilled(
                 ImVec2(pos.x + 2.0f * dpiScale, cy - barH * 0.5f),
                 ImVec2(pos.x + 5.5f * dpiScale, cy + barH * 0.5f),
-                ToU32(EmeraldPalette::AccentNeon), 3.0f * dpiScale);
+                ToU32(P.AccentNeon), 3.0f * dpiScale);
         }
     }
 
     const float iconSize = 16.0f * dpiScale;
     const float centerY = pos.y + height * 0.5f;
-    ImVec4 fg = active ? EmeraldPalette::AccentHover
-                       : (hovered ? EmeraldPalette::TextPrimary : EmeraldPalette::TextSecondary);
+    ImVec4 fg = active ? P.ButtonHover
+                       : (hovered ? P.TextPrimary : P.TextSecondary);
     DrawIcon(dl, icon, ImVec2(pos.x + 22.0f * dpiScale, centerY), iconSize, ToU32(fg), 1.75f * dpiScale);
 
     ImVec2 txtSz = ImGui::CalcTextSize(label);
     dl->AddText(ImVec2(pos.x + 40.0f * dpiScale, centerY - txtSz.y * 0.5f),
-                ToU32(active ? EmeraldPalette::TextPrimary : fg), label);
+                ToU32(active ? P.TextPrimary : fg), label);
     return clicked;
 }
 
@@ -369,10 +372,11 @@ bool UiWidgets::SegmentedPills(const char* id, int* currentIdx, const char* cons
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float radius = height * 0.5f;
 
+    const auto& P = Theme::Current();
     dl->AddRectFilled(origin, ImVec2(origin.x + totalW, origin.y + height),
-                      ToU32(EmeraldPalette::BgInput), radius);
+                      ToU32(P.BgInput), radius);
     dl->AddRect(origin, ImVec2(origin.x + totalW, origin.y + height),
-                ToU32(EmeraldPalette::Border), radius, 0, 1.0f);
+                ToU32(P.Border), radius, 0, 1.0f);
 
     for (int i = 0; i < count; ++i) {
         ImVec2 p0(origin.x + pad + static_cast<float>(i) * segW, origin.y + pad);
@@ -390,14 +394,14 @@ bool UiWidgets::SegmentedPills(const char* id, int* currentIdx, const char* cons
 
         const bool sel = (*currentIdx == i);
         if (sel) {
-            dl->AddRectFilled(p0, p1, ToU32(EmeraldPalette::Accent), (height - pad * 2.0f) * 0.5f);
+            dl->AddRectFilled(p0, p1, ToU32(P.ButtonAccent), (height - pad * 2.0f) * 0.5f);
         } else if (hovered) {
-            dl->AddRectFilled(p0, p1, ToU32(EmeraldPalette::BgElevated), (height - pad * 2.0f) * 0.5f);
+            dl->AddRectFilled(p0, p1, ToU32(P.BgElevated), (height - pad * 2.0f) * 0.5f);
         }
 
         ImVec2 ts = ImGui::CalcTextSize(labels[i]);
-        ImVec4 tc = sel ? EmeraldPalette::TextDark
-                        : (hovered ? EmeraldPalette::TextPrimary : EmeraldPalette::TextSecondary);
+        ImVec4 tc = sel ? P.TextDark
+                        : (hovered ? P.TextPrimary : P.TextSecondary);
         dl->AddText(ImVec2(p0.x + (segW - ts.x) * 0.5f, p0.y + ((p1.y - p0.y) - ts.y) * 0.5f),
                     ToU32(tc), labels[i]);
     }
@@ -415,10 +419,11 @@ void UiWidgets::DrawVuMeter(const char* id, float rmsDb, float peakHoldDb,
     ImGui::Dummy(ImVec2(width, height));
     (void)id;
 
+    const auto& P = Theme::Current();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float radius = height * 0.5f;
 
-    dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), ToU32(EmeraldPalette::BgInput), radius);
+    dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), ToU32(P.BgInput), radius);
 
     const float normRms  = muted ? 0.0f : DbToNorm(rmsDb);
     const float normPeak = muted ? 0.0f : DbToNorm(peakHoldDb);
@@ -428,36 +433,38 @@ void UiWidgets::DrawVuMeter(const char* id, float rmsDb, float peakHoldDb,
         const float splitGreen = width * 0.75f;
         const float splitAmber = width * 0.90f;
 
-        // Primary emerald bar
         float gEnd = std::min(fillW, splitGreen);
-        dl->AddRectFilled(pos, ImVec2(pos.x + gEnd, pos.y + height),
-                          ToU32(EmeraldPalette::Accent), radius);
+        if (P.isAnimated && P.animVis && gEnd > 4.0f) {
+            Theme::DrawGradientBar(dl, pos, ImVec2(pos.x + gEnd, pos.y + height),
+                                   P.VisualizerLeft, P.VisualizerRight);
+        } else {
+            dl->AddRectFilled(pos, ImVec2(pos.x + gEnd, pos.y + height),
+                              ToU32(P.VisualizerLeft), radius);
+        }
         if (fillW > splitGreen) {
             float aEnd = std::min(fillW, splitAmber);
             dl->AddRectFilled(ImVec2(pos.x + splitGreen, pos.y), ImVec2(pos.x + aEnd, pos.y + height),
-                              ToU32(EmeraldPalette::Amber), 0.0f);
+                              ToU32(P.Amber), 0.0f);
         }
         if (fillW > splitAmber) {
             dl->AddRectFilled(ImVec2(pos.x + splitAmber, pos.y), ImVec2(pos.x + fillW, pos.y + height),
-                              ToU32(EmeraldPalette::Danger), radius, ImDrawFlags_RoundCornersRight);
+                              ToU32(P.Danger), radius, ImDrawFlags_RoundCornersRight);
         }
     }
 
-    // Peak hold tick
     if (normPeak > 0.02f) {
         float px = pos.x + width * normPeak;
         dl->AddLine(ImVec2(px, pos.y + 1.0f), ImVec2(px, pos.y + height - 1.0f),
-                    ToU32(EmeraldPalette::AccentNeon), 2.0f * dpiScale);
+                    ToU32(P.VisualizerRight), 2.0f * dpiScale);
     }
 
-    // Noise gate threshold marker
     if (showGateLine) {
         float gx = pos.x + width * DbToNorm(gateThreshDb);
         dl->AddLine(ImVec2(gx, pos.y - 2.0f * dpiScale), ImVec2(gx, pos.y + height + 2.0f * dpiScale),
-                    ToU32(EmeraldPalette::TextPrimary, 0.85f), 1.5f * dpiScale);
+                    ToU32(P.TextPrimary, 0.85f), 1.5f * dpiScale);
     }
 
-    dl->AddRect(pos, ImVec2(pos.x + width, pos.y + height), ToU32(EmeraldPalette::Border), radius, 0, 1.0f);
+    dl->AddRect(pos, ImVec2(pos.x + width, pos.y + height), ToU32(P.Border), radius, 0, 1.0f);
 }
 
 void UiWidgets::DrawWaveform(const char* id, const float* bins, size_t count,
@@ -467,27 +474,26 @@ void UiWidgets::DrawWaveform(const char* id, const float* bins, size_t count,
     ImVec2 pos = ImGui::GetCursorScreenPos();
     ImGui::Dummy(size);
 
+    const auto& P = Theme::Current();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float rad = 14.0f * dpiScale;
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), ToU32(EmeraldPalette::BgInput), rad);
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), ToU32(P.BgInput), rad);
 
-    // Subtle horizontal grid lines
     const float midY = pos.y + size.y * 0.5f;
     dl->AddLine(ImVec2(pos.x + 12.0f, midY), ImVec2(pos.x + size.x - 12.0f, midY),
-                ToU32(EmeraldPalette::Border, 0.55f), 1.0f);
+                ToU32(P.Border, 0.55f), 1.0f);
     dl->AddLine(ImVec2(pos.x + 12.0f, pos.y + size.y * 0.25f), ImVec2(pos.x + size.x - 12.0f, pos.y + size.y * 0.25f),
-                ToU32(EmeraldPalette::Border, 0.28f), 1.0f);
+                ToU32(P.Border, 0.28f), 1.0f);
     dl->AddLine(ImVec2(pos.x + 12.0f, pos.y + size.y * 0.75f), ImVec2(pos.x + size.x - 12.0f, pos.y + size.y * 0.75f),
-                ToU32(EmeraldPalette::Border, 0.28f), 1.0f);
+                ToU32(P.Border, 0.28f), 1.0f);
 
-    // Noise gate symmetric threshold guide lines
     if (showGateLine) {
         const float linThresh = std::pow(10.0f, gateThreshDb / 20.0f);
         const float h = std::clamp(std::sqrt(linThresh), 0.03f, 0.92f) * (size.y * 0.44f);
         dl->AddLine(ImVec2(pos.x + 10.0f, midY - h), ImVec2(pos.x + size.x - 10.0f, midY - h),
-                    ToU32(EmeraldPalette::Amber, 0.45f), 1.0f);
+                    ToU32(P.Amber, 0.45f), 1.0f);
         dl->AddLine(ImVec2(pos.x + 10.0f, midY + h), ImVec2(pos.x + size.x - 10.0f, midY + h),
-                    ToU32(EmeraldPalette::Amber, 0.45f), 1.0f);
+                    ToU32(P.Amber, 0.45f), 1.0f);
     }
 
     if (bins && count > 0) {
@@ -501,14 +507,21 @@ void UiWidgets::DrawWaveform(const char* id, const float* bins, size_t count,
         for (size_t i = 0; i < barCount; ++i) {
             const size_t srcIdx = (i * count) / barCount;
             const float peak = std::clamp(bins[srcIdx], 0.0f, 1.0f);
-            // Perceptual sqrt curve makes quiet speech clearly readable
             const float amp = std::sqrt(peak);
             const float halfH = std::max(1.5f * dpiScale, amp * maxHalfH);
             const float x0 = pos.x + padX + static_cast<float>(i) * step;
 
+            const float frac = static_cast<float>(i) / static_cast<float>(std::max<size_t>(1, barCount - 1));
             ImVec4 col = waveColor;
-            if (peak > 0.92f)      col = EmeraldPalette::Danger;
-            else if (peak > 0.72f) col = EmeraldPalette::AccentNeon;
+            if (P.animVis) {
+                col = ImVec4(
+                    P.VisualizerLeft.x + (P.VisualizerRight.x - P.VisualizerLeft.x) * frac,
+                    P.VisualizerLeft.y + (P.VisualizerRight.y - P.VisualizerLeft.y) * frac,
+                    P.VisualizerLeft.z + (P.VisualizerRight.z - P.VisualizerLeft.z) * frac,
+                    1.0f);
+            }
+            if (peak > 0.92f)      col = P.Danger;
+            else if (peak > 0.72f) col = P.VisualizerRight;
 
             dl->AddRectFilled(
                 ImVec2(x0, midY - halfH),
@@ -520,10 +533,10 @@ void UiWidgets::DrawWaveform(const char* id, const float* bins, size_t count,
 
     if (cornerLabel && cornerLabel[0] != '\0') {
         dl->AddText(ImVec2(pos.x + 14.0f * dpiScale, pos.y + 10.0f * dpiScale),
-                    ToU32(EmeraldPalette::TextSecondary), cornerLabel);
+                    ToU32(P.TextSecondary), cornerLabel);
     }
 
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), ToU32(EmeraldPalette::Border), rad, 0, 1.0f);
+    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), ToU32(P.CardBorder), rad, 0, 1.0f);
 }
 
-} // namespace verdant
+} // namespace camscreen

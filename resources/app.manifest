@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="VerdantCap.Desktop.Recorder" type="win32"/>
-  <description>VerdantCap - Native DirectX 12 Screen, Voice and Discord Recorder</description>
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="CameraScreen.Desktop.Recorder" type="win32"/>
+  <description>Camera-Screen - Native DirectX 12 Screen, Voice and Discord Recorder</description>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 and Windows 11 -->

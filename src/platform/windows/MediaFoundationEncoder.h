@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class MediaFoundationEncoder final : public IVideoEncoder {
 public:
@@ -77,4 +77,4 @@ private:
     std::atomic<uint64_t> m_bytesEstimate{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

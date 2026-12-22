@@ -1,0 +1,38 @@
+#version 450
+// Camera-Screen Vulkan Compute Shader: Separable Gaussian Blur for Custom Background
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0, rgba8) uniform readonly  image2D SrcImg;
+layout(binding = 1, rgba8) uniform writeonly image2D DstImg;
+
+layout(push_constant) uniform BlurParams {
+    uint  imgWidth;
+    uint  imgHeight;
+    int   dirX;
+    int   dirY;
+    int   radius;
+    float sigma;
+} pc;
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.imgWidth) || coord.y >= int(pc.imgHeight)) return;
+    if (pc.radius <= 0) {
+        imageStore(DstImg, coord, imageLoad(SrcImg, coord));
+        return;
+    }
+
+    vec4 acc = vec4(0.0);
+    float wsum = 0.0;
+    float inv2Sig2 = 1.0 / max(0.001, 2.0 * pc.sigma * pc.sigma);
+    ivec2 maxCoord = ivec2(int(pc.imgWidth) - 1, int(pc.imgHeight) - 1);
+
+    for (int i = -pc.radius; i <= pc.radius; ++i) {
+        float w = exp(-float(i * i) * inv2Sig2);
+        ivec2 c = clamp(coord + ivec2(pc.dirX * i, pc.dirY * i), ivec2(0), maxCoord);
+        acc += imageLoad(SrcImg, c) * w;
+        wsum += w;
+    }
+    imageStore(DstImg, coord, vec4((acc / max(wsum, 0.0001)).rgb, 1.0));
+}

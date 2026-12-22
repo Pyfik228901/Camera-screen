@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -25,6 +25,50 @@ bool IsDiscordExeName(std::wstring_view name) {
         return true;
     };
     return eq(name, L"Discord.exe") || eq(name, L"DiscordPTB.exe") || eq(name, L"DiscordCanary.exe");
+}
+
+// Walk parent chain for multi-process apps (e.g. Chrome/Edge/Brave/Opera/Discord) so
+// PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE covers the audio utility child process.
+DWORD ResolveRootProcessTreePid(DWORD startPid, std::string& outExeName) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return startPid;
+
+    struct ProcNode { DWORD parentPid; std::wstring name; };
+    std::unordered_map<DWORD, ProcNode> procs;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            procs[pe.th32ProcessID] = { pe.th32ParentProcessID, pe.szExeFile };
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    auto it = procs.find(startPid);
+    if (it == procs.end()) return 0; // Process already exited
+
+    const std::wstring targetName = it->second.name;
+    outExeName = WideToUtf8(targetName);
+
+    auto sameName = [](const std::wstring& a, const std::wstring& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (towlower(a[i]) != towlower(b[i])) return false;
+        }
+        return true;
+    };
+
+    DWORD cur = startPid;
+    for (int hops = 0; hops < 8; ++hops) {
+        auto cit = procs.find(cur);
+        if (cit == procs.end()) break;
+        DWORD parent = cit->second.parentPid;
+        if (parent == 0 || parent == cur) break;
+        auto pit = procs.find(parent);
+        if (pit == procs.end() || !sameName(pit->second.name, targetName)) break;
+        cur = parent;
+    }
+    return cur;
 }
 
 // Agile COM completion handler required by ActivateAudioInterfaceAsync
@@ -210,7 +254,7 @@ HRESULT ProcessLoopbackCapture::ActivateProcessAudioClient(DWORD pid, IAudioClie
     return hr;
 }
 
-bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isProcessLoopback) {
+bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isProcessLoopback, DWORD monitorPid) {
     if (!client) return false;
 
     WAVEFORMATEX wf = MakeProcessLoopbackFormat();
@@ -225,7 +269,7 @@ bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isPro
         hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200000, 0, &wf, nullptr);
     }
     if (FAILED(hr)) {
-        VLOG_WARN("ProcessLoopback: IAudioClient::Initialize failed: 0x%08lX", hr);
+        CSLOG_WARN("ProcessLoopback: IAudioClient::Initialize failed: 0x%08lX", hr);
         return false;
     }
 
@@ -251,6 +295,10 @@ bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isPro
         return false;
     }
 
+    HANDLE procWatch = (isProcessLoopback && monitorPid != 0)
+        ? OpenProcess(SYNCHRONIZE, FALSE, monitorPid) : nullptr;
+    auto lastAliveCheck = std::chrono::steady_clock::now();
+
     std::vector<float> silenceBuf(4800 * kChannels, 0.0f);
     bool lost = false;
 
@@ -259,6 +307,18 @@ bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isPro
             WaitForSingleObject(evt, 25);
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        if (procWatch) {
+            auto now = std::chrono::steady_clock::now();
+            if (now - lastAliveCheck >= std::chrono::milliseconds(500)) {
+                lastAliveCheck = now;
+                if (WaitForSingleObject(procWatch, 0) == WAIT_OBJECT_0) {
+                    CSLOG_INFO("ProcessLoopback: target PID %lu exited.", monitorPid);
+                    lost = true;
+                    break;
+                }
+            }
         }
 
         UINT32 packetSize = 0;
@@ -296,6 +356,7 @@ bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isPro
 
     client->Stop();
     if (evt) CloseHandle(evt);
+    if (procWatch) CloseHandle(procWatch);
     return !lost;
 }
 
@@ -318,13 +379,24 @@ void ProcessLoopbackCapture::WorkerLoop(DWORD requestedPid, bool allowSystemFall
             DiscordProcessInfo info = DetectDiscordProcess();
             pid = info.rootPid;
             if (!info.exeName.empty()) procName = info.exeName;
+        } else {
+            DWORD rootPid = ResolveRootProcessTreePid(pid, procName);
+            if (rootPid == 0) {
+                m_activePid.store(0, std::memory_order_release);
+                setStatus(ProcessLoopbackState::SearchingDiscord, "Выбранный процесс завершён");
+                for (int i = 0; i < 10 && m_running.load(std::memory_order_acquire); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+                continue;
+            }
+            pid = rootPid;
         }
 
         if (pid == 0) {
             m_activePid.store(0, std::memory_order_release);
             setStatus(ProcessLoopbackState::SearchingDiscord, "Discord не запущен — ожидание Discord.exe...");
             for (int i = 0; i < 10 && m_running.load(std::memory_order_acquire); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             continue;
         }
@@ -335,16 +407,16 @@ void ProcessLoopbackCapture::WorkerLoop(DWORD requestedPid, bool allowSystemFall
         if (SUCCEEDED(hr) && procClient) {
             setStatus(ProcessLoopbackState::ActiveProcessLoopback,
                       "Изолированный захват " + procName + " (PID " + std::to_string(pid) + ")");
-            VLOG_INFO("Process-Specific WASAPI Loopback active on %s (PID %lu)", procName.c_str(), pid);
-            RunAudioClientLoop(procClient.Get(), true);
+            CSLOG_INFO("Process-Specific WASAPI Loopback active on %s (PID %lu)", procName.c_str(), pid);
+            RunAudioClientLoop(procClient.Get(), true, pid);
             continue;
         }
 
         // Process loopback is supported natively on Windows 10 build 20348+ and Windows 11.
-        VLOG_WARN("Process-Specific Loopback unavailable (hr=0x%08lX); OS may be Win10 < 20348.", hr);
+        CSLOG_WARN("Process-Specific Loopback unavailable (hr=0x%08lX); OS may be Win10 < 20348.", hr);
         if (allowSystemFallback) {
             setStatus(ProcessLoopbackState::OsUnsupportedFallback,
-                      "Win10 < 20348: резервный системный Loopback (Discord PID " + std::to_string(pid) + ")");
+                      "Резервный системный Loopback (" + procName + " PID " + std::to_string(pid) + ")");
             ComPtr<IMMDeviceEnumerator> enumerator;
             ComPtr<IMMDevice> defRender;
             ComPtr<IAudioClient> fallbackClient;
@@ -352,7 +424,7 @@ void ProcessLoopbackCapture::WorkerLoop(DWORD requestedPid, bool allowSystemFall
                                            IID_PPV_ARGS(&enumerator))) &&
                 SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &defRender)) &&
                 SUCCEEDED(defRender->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &fallbackClient))) {
-                RunAudioClientLoop(fallbackClient.Get(), false);
+                RunAudioClientLoop(fallbackClient.Get(), false, 0);
                 continue;
             }
         } else {
@@ -369,4 +441,4 @@ void ProcessLoopbackCapture::WorkerLoop(DWORD requestedPid, bool allowSystemFall
     CoUninitialize();
 }
 
-} // namespace verdant
+} // namespace camscreen

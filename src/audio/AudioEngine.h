@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct AudioBlock {
     static constexpr uint32_t kBlockFrames = 480; // 10 ms at 48000 Hz
@@ -48,6 +48,7 @@ public:
     void ApplyConfig(const AppConfig& config);
 
     void StartDiscordMonitor(bool allowFallback);
+    void StartProcessMonitor(uint32_t targetPid, const std::string& processName, bool allowFallback);
     void StopDiscordMonitor();
 
     void BeginRecording(const MasterClock* clock, const AudioRoutingConfig& routing);
@@ -77,6 +78,8 @@ public:
         return m_discordCap ? m_discordCap->TargetPid() : 0;
     }
 
+    float CurrentReactiveAudioLevel() const;
+
     std::vector<AudioDeviceInfo> GetMicDevices() const;
     std::vector<AudioDeviceInfo> GetRenderDevices() const;
 
@@ -95,6 +98,8 @@ private:
     std::string m_curRenderId;
     bool m_discordRunning = false;
     bool m_discordFallback = true;
+    uint32_t m_curProcessPid = 0;
+    std::string m_curProcessHint;
 
     mutable std::mutex m_devMutex;
     std::vector<AudioDeviceInfo> m_micDevices;
@@ -112,4 +117,4 @@ private:
     std::atomic<bool> m_running{false};
 };
 
-} // namespace verdant
+} // namespace camscreen

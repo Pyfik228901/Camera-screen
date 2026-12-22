@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -22,7 +22,7 @@ bool WinCompressedAudioWriter::Open(const std::filesystem::path& path, VoiceForm
 
     std::filesystem::path actualPath = path;
     if (format == VoiceFormat::OGG) {
-        VLOG_WARN("Native Windows Media Foundation does not ship an OGG encoder; encoding AAC (.m4a) instead.");
+        CSLOG_WARN("Native Windows Media Foundation does not ship an OGG encoder; encoding AAC (.m4a) instead.");
         actualPath.replace_extension(".m4a");
     }
 
@@ -32,7 +32,7 @@ bool WinCompressedAudioWriter::Open(const std::filesystem::path& path, VoiceForm
 
     HRESULT hr = MFCreateSinkWriterFromURL(actualPath.wstring().c_str(), nullptr, attrs.Get(), &m_mfWriter);
     if (FAILED(hr) || !m_mfWriter) {
-        VLOG_ERROR("WinCompressedAudioWriter: MFCreateSinkWriterFromURL failed: 0x%08lX", hr);
+        CSLOG_ERROR("WinCompressedAudioWriter: MFCreateSinkWriterFromURL failed: 0x%08lX", hr);
         return false;
     }
 
@@ -116,4 +116,4 @@ void WinCompressedAudioWriter::Close() {
     }
 }
 
-} // namespace verdant
+} // namespace camscreen

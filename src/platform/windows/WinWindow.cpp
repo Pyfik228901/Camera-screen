@@ -12,7 +12,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -68,8 +68,9 @@ bool MainWindow::Create(HINSTANCE hInstance, int width, int height, const wchar_
     wc.hIcon = m_iconBig;
     wc.hIconSm = m_iconSmall;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(10, 17, 13));
-    wc.lpszClassName = L"VerdantCapMainWindowClass";
+    m_bgBrush = CreateSolidBrush(RGB(10, 17, 13));
+    wc.hbrBackground = m_bgBrush;
+    wc.lpszClassName = L"CameraScreenMainWindowClass";
     RegisterClassExW(&wc);
 
     // Center window on primary monitor work area
@@ -100,7 +101,7 @@ bool MainWindow::Create(HINSTANCE hInstance, int width, int height, const wchar_
     // Apply dark mode, crisp emerald DWM frame shadow, and Windows 11 rounded corners
     BOOL darkMode = TRUE;
     DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkMode, sizeof(darkMode));
-    DWORD cornerPref = kVerdantDwmCornerRound;
+    DWORD cornerPref = kCsDwmCornerRound;
     DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
     COLORREF borderCol = RGB(35, 61, 46); // #233D2E
     DwmSetWindowAttribute(m_hwnd, DWMWA_BORDER_COLOR, &borderCol, sizeof(borderCol));
@@ -131,6 +132,10 @@ void MainWindow::Destroy() {
     if (m_iconSmall) {
         DestroyIcon(m_iconSmall);
         m_iconSmall = nullptr;
+    }
+    if (m_bgBrush) {
+        DeleteObject(m_bgBrush);
+        m_bgBrush = nullptr;
     }
 }
 
@@ -178,6 +183,12 @@ bool MainWindow::IsMinimized() const {
 void MainWindow::SetTitlebarDragMetrics(int heightPx, int rightButtonsWidthPx) {
     m_titlebarHeightPx = heightPx;
     m_titlebarRightButtonsPx = rightButtonsWidthPx;
+}
+
+void MainWindow::SetBorderColor(uint8_t r, uint8_t g, uint8_t b) {
+    if (!m_hwnd) return;
+    COLORREF col = RGB(r, g, b);
+    DwmSetWindowAttribute(m_hwnd, DWMWA_BORDER_COLOR, &col, sizeof(col));
 }
 
 LRESULT CALLBACK MainWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -281,7 +292,7 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
-        case WM_VERDANT_TRAY: {
+        case WM_CAMERASCREEN_TRAY: {
             if (m_cb.onTrayEvent) {
                 m_cb.onTrayEvent(static_cast<UINT>(lParam));
             }
@@ -310,4 +321,4 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-} // namespace verdant
+} // namespace camscreen

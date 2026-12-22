@@ -4,7 +4,7 @@
 #include "platform/windows/WinCompat.h"
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 class CaptureTargets {
 public:
@@ -13,4 +13,4 @@ public:
     static HWND FindDiscordWindow();
 };
 
-} // namespace verdant
+} // namespace camscreen

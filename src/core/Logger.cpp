@@ -7,7 +7,7 @@
 #include <ctime>
 #include <iostream>
 
-namespace verdant {
+namespace camscreen {
 
 Logger& Logger::Instance() {
     static Logger inst;
@@ -131,4 +131,4 @@ std::vector<LogEntry> Logger::GetRecentEntries(size_t maxCount) const {
     return out;
 }
 
-} // namespace verdant
+} // namespace camscreen

@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace verdant {
+namespace camscreen {
 
 const char* AudioFileEncoder::ExtensionFor(VoiceFormat fmt) {
     switch (fmt) {
@@ -45,7 +45,7 @@ bool AudioFileEncoder::Open(const std::filesystem::path& path, VoiceFormat forma
 
     m_open = ok;
     if (ok) {
-        VLOG_INFO("AudioFileEncoder opened: %s", path.u8string().c_str());
+        CSLOG_INFO("AudioFileEncoder opened: %s", path.u8string().c_str());
     }
     return ok;
 }
@@ -86,4 +86,4 @@ uint64_t AudioFileEncoder::BytesWritten() const {
     return 0;
 }
 
-} // namespace verdant
+} // namespace camscreen

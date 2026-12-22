@@ -5,7 +5,7 @@
 #include <functional>
 #include <string>
 
-namespace verdant {
+namespace camscreen {
 
 class IGraphicsBackend;
 
@@ -58,6 +58,10 @@ public:
     // Desktop integration helpers
     virtual void OpenDirectoryInFileManager(const std::filesystem::path& dir) = 0;
     virtual bool BrowseForFolder(const std::string& titleUtf8, std::string& outFolderUtf8) = 0;
+    virtual bool BrowseForImageFile(const std::string& titleUtf8, std::string& outFileUtf8) = 0;
+
+    // Low-latency non-blocking PCM audio playback for UI sound engine
+    virtual void PlayPcmSoundAsync(const int16_t* stereoPcm, size_t frameCount, uint32_t sampleRate) = 0;
 
     // Platform info
     virtual bool IsWaylandSession() const = 0;
@@ -65,4 +69,4 @@ public:
     virtual std::string PlatformDisplayName() const = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

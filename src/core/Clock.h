@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <mutex>
 
-namespace verdant {
+namespace camscreen {
 
 // Unified high-resolution monotonic clock (std::chrono::steady_clock -> QPC on Windows,
 // CLOCK_MONOTONIC on Linux) shared across video capture, audio engine, and encoders.
@@ -38,4 +38,4 @@ private:
     int64_t m_accumulatedPausedNs = 0;
 };
 
-} // namespace verdant
+} // namespace camscreen

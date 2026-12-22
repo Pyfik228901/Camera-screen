@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 // Portable modifier bitmask (shared between Windows RegisterHotKey and Linux X11/Portal)
 enum HotkeyMod : uint32_t {
@@ -118,9 +118,64 @@ struct WindowInfo {
     uint32_t    processId = 0;
     uint32_t    width = 0;
     uint32_t    height = 0;
+    bool        isBrowser = false;
+    bool        isMinimized = false;
     std::string title;
+    std::string tabTitle;
+    std::string browserName;
     std::string processName;
     std::string label;
+};
+
+enum class WindowCaptureStatus : int {
+    Ok        = 0,
+    Minimized = 1,
+    Closed    = 2
+};
+
+enum class UiSoundPreset : int {
+    SoftMechanical = 0,
+    CyberGlass     = 1,
+    MinimalPop     = 2,
+    TactileSwitch  = 3,
+    RetroSynth     = 4
+};
+
+enum class UiSoundEvent : int {
+    Click       = 0,
+    Toggle      = 1,
+    RecordStart = 2,
+    RecordStop  = 3
+};
+
+enum class BgScaleMode : int {
+    Cover   = 0,
+    Contain = 1,
+    Stretch = 2
+};
+
+enum class ThemePreset : int {
+    EmeraldGreen = 0,
+    CyberCyan    = 1,
+    NeonViolet   = 2,
+    CrimsonRed   = 3,
+    AmberGold    = 4,
+    StealthMono  = 5,
+    Custom       = 6
+};
+
+enum class ThemeAnimMode : int {
+    Static         = 0,
+    RgbHueShift    = 1,
+    CustomGradient = 2,
+    BreathingGlow  = 3,
+    AudioReactive  = 4
+};
+
+struct RgbColor {
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
 };
 
 struct AudioDeviceInfo {
@@ -201,4 +256,4 @@ struct VideoEncoderConfig {
     std::string           track1Name       = "Microphone";
 };
 
-} // namespace verdant
+} // namespace camscreen

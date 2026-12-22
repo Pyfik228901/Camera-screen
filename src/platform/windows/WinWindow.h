@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <functional>
 
-namespace verdant {
+namespace camscreen {
 
 struct WindowCallbacks {
     std::function<void(uint32_t width, uint32_t height)> onResize;
@@ -36,6 +36,7 @@ public:
 
     // Defines the draggable titlebar band in client pixels, excluding interactive buttons on the right
     void SetTitlebarDragMetrics(int heightPx, int rightButtonsWidthPx);
+    void SetBorderColor(uint8_t r, uint8_t g, uint8_t b);
     void SetSystemCallbacks(std::function<void(int)> onHotkey,
                             std::function<void(UINT)> onTrayEvent,
                             std::function<void(UINT)> onTrayCommand) {
@@ -60,6 +61,7 @@ private:
     HWND      m_hwnd      = nullptr;
     HICON     m_iconBig   = nullptr;
     HICON     m_iconSmall = nullptr;
+    HBRUSH    m_bgBrush   = nullptr;
 
     uint32_t  m_width  = 1240;
     uint32_t  m_height = 780;
@@ -71,4 +73,4 @@ private:
     WindowCallbacks m_cb;
 };
 
-} // namespace verdant
+} // namespace camscreen

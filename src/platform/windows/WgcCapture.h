@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace verdant {
+namespace camscreen {
 
 // Pure COM/WinRT ABI Windows Graphics Capture backend (compatible with both MSVC and MinGW-W64).
 // WinRT headers are isolated inside WgcCapture.cpp via PIMPL for clean, fast compilation.
@@ -35,4 +35,4 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace verdant
+} // namespace camscreen

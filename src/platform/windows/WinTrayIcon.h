@@ -5,9 +5,9 @@
 #include <string>
 #include <functional>
 
-namespace verdant {
+namespace camscreen {
 
-constexpr UINT WM_VERDANT_TRAY = WM_APP + 42;
+constexpr UINT WM_CAMERASCREEN_TRAY = WM_APP + 42;
 
 enum TrayCommand : UINT {
     kTrayCmdRestore = 1001,
@@ -35,4 +35,4 @@ private:
     bool m_added = false;
 };
 
-} // namespace verdant
+} // namespace camscreen

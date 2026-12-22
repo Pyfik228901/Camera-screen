@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <chrono>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -29,7 +29,7 @@ bool WinScreenCapture::Initialize(IGraphicsBackend* gfx) {
 
     HRESULT hr = m_d3d12->Device()->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_d3d12Fence));
     if (FAILED(hr)) {
-        VLOG_ERROR("WinScreenCapture: CreateFence(SHARED) failed: 0x%08lX", hr);
+        CSLOG_ERROR("WinScreenCapture: CreateFence(SHARED) failed: 0x%08lX", hr);
         return false;
     }
 
@@ -44,7 +44,7 @@ bool WinScreenCapture::Initialize(IGraphicsBackend* gfx) {
     }
 
     m_nextFenceVal = 1;
-    VLOG_INFO("WinScreenCapture initialized with shared D3D11/D3D12 zero-copy bridge.");
+    CSLOG_INFO("WinScreenCapture initialized with shared D3D11/D3D12 zero-copy bridge.");
     return true;
 }
 
@@ -66,7 +66,7 @@ bool WinScreenCapture::CreateD3D11DeviceOnAdapter(IDXGIAdapter* adapter) {
             &m_d3d11Device, &outLevel, &m_d3d11Context);
     }
     if (FAILED(hr) || !m_d3d11Device) {
-        VLOG_ERROR("D3D11CreateDevice failed: 0x%08lX", hr);
+        CSLOG_ERROR("D3D11CreateDevice failed: 0x%08lX", hr);
         return false;
     }
 
@@ -169,7 +169,7 @@ bool WinScreenCapture::EnsureSharedRing(uint32_t width, uint32_t height) {
 
     m_ringWidth = width;
     m_ringHeight = height;
-    VLOG_INFO("Allocated Zero-Copy BGRA shared ring (%ux%u x %d slots)", width, height, kRingSize);
+    CSLOG_INFO("Allocated Zero-Copy BGRA shared ring (%ux%u x %d slots)", width, height, kRingSize);
     return true;
 }
 
@@ -244,6 +244,7 @@ bool WinScreenCapture::StartWindowCapture(uint64_t windowId, bool captureCursor)
     }
 
     m_mode = ActiveMode::WindowWgc;
+    m_windowStatus.store(WindowCaptureStatus::Ok, std::memory_order_release);
     m_running.store(true, std::memory_order_release);
     m_thread = std::thread(&WinScreenCapture::CaptureLoop, this);
     return true;
@@ -258,6 +259,7 @@ void WinScreenCapture::StopCapture() {
     m_wgc.Stop();
     m_dupl.Shutdown();
     m_mode = ActiveMode::None;
+    m_windowStatus.store(WindowCaptureStatus::Ok, std::memory_order_release);
     m_captureFps.store(0.0f, std::memory_order_relaxed);
 }
 
@@ -286,9 +288,24 @@ void WinScreenCapture::CaptureLoop() {
 
     while (m_running.load(std::memory_order_acquire)) {
         if (m_mode == ActiveMode::MonitorWgc || m_mode == ActiveMode::WindowWgc) {
+            if (m_mode == ActiveMode::WindowWgc && m_targetWindow) {
+                if (!IsWindow(m_targetWindow)) {
+                    m_windowStatus.store(WindowCaptureStatus::Closed, std::memory_order_release);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    continue;
+                }
+                if (IsIconic(m_targetWindow)) {
+                    m_windowStatus.store(WindowCaptureStatus::Minimized, std::memory_order_release);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    continue;
+                }
+                m_windowStatus.store(WindowCaptureStatus::Ok, std::memory_order_release);
+            }
+
             ComPtr<ID3D11Texture2D> srcTex;
             uint32_t w = 0, h = 0;
             if (!m_wgc.TryAcquireFrame(33, srcTex, w, h) || !srcTex) continue;
+            if (w < 16 || h < 16) continue;
             if (!EnsureSharedRing(w, h)) continue;
 
             int writeSlot = 0;
@@ -393,4 +410,23 @@ bool WinScreenCapture::GetLatestFrame(CapturedFrameView& outFrame) const {
     return true;
 }
 
-} // namespace verdant
+bool WinScreenCapture::WithLatestFrame(const std::function<void(const CapturedFrameView&)>& fn) const {
+    std::lock_guard<std::mutex> lock(m_slotMutex);
+    if (m_latestSlot < 0 || m_latestSlot >= kRingSize) return false;
+    const SharedSlot& s = m_ring[m_latestSlot];
+    if (!s.d3d12Tex || !s.srv.IsValid()) return false;
+
+    CapturedFrameView f{};
+    f.gpuResource    = s.d3d12Tex.Get();
+    f.imguiTextureId = static_cast<uint64_t>(s.srv.gpu.ptr);
+    f.syncFence      = m_d3d12Fence.Get();
+    f.syncFenceValue = s.fenceValue;
+    f.width          = m_ringWidth;
+    f.height         = m_ringHeight;
+    f.captureTimeNs  = s.captureTimeNs;
+    f.frameSeq       = s.frameSeq;
+    fn(f);
+    return true;
+}
+
+} // namespace camscreen

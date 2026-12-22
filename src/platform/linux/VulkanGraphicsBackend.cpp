@@ -19,7 +19,7 @@ extern "C" {
 #include <fstream>
 #include <unistd.h>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -88,11 +88,11 @@ bool VulkanGraphicsBackend::Initialize(int width, int height, const std::string&
     m_deviceLost = false;
 
     if (!glfwInit()) {
-        VLOG_ERROR("GLFW initialization failed.");
+        CSLOG_ERROR("GLFW initialization failed.");
         return false;
     }
     if (!glfwVulkanSupported()) {
-        VLOG_ERROR("Vulkan is not supported by GLFW/system.");
+        CSLOG_ERROR("Vulkan is not supported by GLFW/system.");
         return false;
     }
 
@@ -105,7 +105,7 @@ bool VulkanGraphicsBackend::Initialize(int width, int height, const std::string&
     m_window = glfwCreateWindow(std::max(920, width), std::max(620, height),
                                 titleUtf8.c_str(), nullptr, nullptr);
     if (!m_window) {
-        VLOG_ERROR("glfwCreateWindow failed.");
+        CSLOG_ERROR("glfwCreateWindow failed.");
         return false;
     }
 
@@ -149,7 +149,7 @@ bool VulkanGraphicsBackend::Initialize(int width, int height, const std::string&
     RgbaImage iconImg;
     const auto p1 = GetLinuxExeDir() / "assets" / "app_icon.png";
     const auto p2 = GetLinuxExeDir().parent_path() / "assets" / "app_icon.png";
-    const auto p3 = std::filesystem::path("/usr/share/verdantcap/assets/app_icon.png");
+    const auto p3 = std::filesystem::path("/usr/share/camera-screen/assets/app_icon.png");
     if (LoadPngRgba(p1, iconImg) || LoadPngRgba(p2, iconImg) || LoadPngRgba(p3, iconImg)) {
         GLFWimage gimg{};
         gimg.width  = static_cast<int>(iconImg.width);
@@ -160,7 +160,7 @@ bool VulkanGraphicsBackend::Initialize(int width, int height, const std::string&
 
     if (!CreateVulkanInstance()) return false;
     if (glfwCreateWindowSurface(m_instance, m_window, nullptr, &m_surface) != VK_SUCCESS) {
-        VLOG_ERROR("glfwCreateWindowSurface failed.");
+        CSLOG_ERROR("glfwCreateWindowSurface failed.");
         return false;
     }
     if (!PickPhysicalDevice()) return false;
@@ -171,7 +171,7 @@ bool VulkanGraphicsBackend::Initialize(int width, int height, const std::string&
     m_teleRunning.store(true, std::memory_order_release);
     m_teleThread = std::thread(&VulkanGraphicsBackend::TelemetryWorker, this);
 
-    VLOG_INFO("Vulkan initialized on %s (%ux%u, DMA-BUF=%s)",
+    CSLOG_INFO("Vulkan initialized on %s (%ux%u, DMA-BUF=%s)",
               m_adapterName.c_str(), m_width, m_height, m_supportsDmaBuf ? "YES" : "NO");
     return true;
 }
@@ -198,9 +198,9 @@ bool VulkanGraphicsBackend::CreateVulkanInstance() {
 
     VkApplicationInfo appInfo{};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    appInfo.pApplicationName = "VerdantCap";
+    appInfo.pApplicationName = "Camera-Screen";
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-    appInfo.pEngineName = "VerdantCap";
+    appInfo.pEngineName = "Camera-Screen";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.apiVersion = VK_API_VERSION_1_1;
 
@@ -522,7 +522,7 @@ bool VulkanGraphicsBackend::UploadAppIconTexture() {
     RgbaImage img;
     const auto p1 = GetLinuxExeDir() / "assets" / "app_icon.png";
     const auto p2 = GetLinuxExeDir().parent_path() / "assets" / "app_icon.png";
-    const auto p3 = std::filesystem::path("/usr/share/verdantcap/assets/app_icon.png");
+    const auto p3 = std::filesystem::path("/usr/share/camera-screen/assets/app_icon.png");
     if (!LoadPngRgba(p1, img) && !LoadPngRgba(p2, img) && !LoadPngRgba(p3, img)) {
         return false;
     }
@@ -733,8 +733,21 @@ void VulkanGraphicsBackend::SetTitlebarDragMetrics(int heightPx, int rightButton
 bool VulkanGraphicsBackend::Resize(uint32_t width, uint32_t height) {
     if (!m_device || width == 0 || height == 0) return false;
     WaitIdle();
-    DestroySwapChain();
-    return CreateSwapChain(width, height, m_vsync);
+    for (auto fb : m_framebuffers) vkDestroyFramebuffer(m_device, fb, nullptr);
+    m_framebuffers.clear();
+    for (auto iv : m_swapViews) vkDestroyImageView(m_device, iv, nullptr);
+    m_swapViews.clear();
+    m_swapImages.clear();
+    if (m_swapchain) { vkDestroySwapchainKHR(m_device, m_swapchain, nullptr); m_swapchain = VK_NULL_HANDLE; }
+    // Keep m_renderPass alive across resize if format matches so ImGui_ImplVulkan pipeline stays valid
+    VkRenderPass oldRp = m_renderPass;
+    m_renderPass = VK_NULL_HANDLE;
+    bool ok = CreateSwapChain(width, height, m_vsync);
+    if (oldRp) vkDestroyRenderPass(m_device, oldRp, nullptr);
+    if (ok && m_imguiInit) {
+        ImGui_ImplVulkan_SetMinImageCount(static_cast<uint32_t>(std::max<size_t>(2, m_swapImages.size())));
+    }
+    return ok;
 }
 
 void VulkanGraphicsBackend::WaitForPreviewFence(const CapturedFrameView&) {
@@ -742,13 +755,21 @@ void VulkanGraphicsBackend::WaitForPreviewFence(const CapturedFrameView&) {
 }
 
 bool VulkanGraphicsBackend::BeginFrame(const float clearColor[4]) {
-    if (m_deviceLost || !m_swapchain) return false;
+    if (m_deviceLost) return false;
+    if (!m_swapchain) {
+        int fbw = 0, fbh = 0;
+        if (m_window) glfwGetFramebufferSize(m_window, &fbw, &fbh);
+        if (fbw <= 0 || fbh <= 0) return false;
+        if (!Resize(static_cast<uint32_t>(fbw), static_cast<uint32_t>(fbh))) return false;
+    }
 
     vkWaitForFences(m_device, 1, &m_inFlightFences[m_frameIdx], VK_TRUE, UINT64_MAX);
     VkResult res = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
                                          m_imageAvailSem[m_frameIdx], VK_NULL_HANDLE, &m_currentImageIdx);
     if (res == VK_ERROR_OUT_OF_DATE_KHR) {
-        Resize(m_width, m_height);
+        int fbw = 0, fbh = 0;
+        if (m_window) glfwGetFramebufferSize(m_window, &fbw, &fbh);
+        if (fbw > 0 && fbh > 0) Resize(static_cast<uint32_t>(fbw), static_cast<uint32_t>(fbh));
         return false;
     }
     if (res == VK_ERROR_DEVICE_LOST) {
@@ -842,7 +863,7 @@ void VulkanGraphicsBackend::WaitIdle() {
 }
 
 bool VulkanGraphicsBackend::RecoverDevice() {
-    VLOG_WARN("Recovering Vulkan swapchain/device...");
+    CSLOG_WARN("Recovering Vulkan swapchain/device...");
     m_deviceLost = false;
     return Resize(m_width, m_height);
 }
@@ -1083,12 +1104,12 @@ bool VulkanGraphicsBackend::InitColorConverter(uint32_t dstWidth, uint32_t dstHe
 
     const auto spv1 = GetLinuxExeDir() / "shaders" / "bgra_to_nv12.comp.spv";
     const auto spv2 = GetLinuxExeDir().parent_path() / "shaders" / "bgra_to_nv12.comp.spv";
-    const auto spv3 = std::filesystem::path("/usr/share/verdantcap/shaders/bgra_to_nv12.comp.spv");
+    const auto spv3 = std::filesystem::path("/usr/share/camera-screen/shaders/bgra_to_nv12.comp.spv");
     auto spirv = LoadSpirvFile(spv1);
     if (spirv.empty()) spirv = LoadSpirvFile(spv2);
     if (spirv.empty()) spirv = LoadSpirvFile(spv3);
     if (spirv.empty()) {
-        VLOG_ERROR("Vulkan Compute Shader SPIR-V not found: %s", spv1.c_str());
+        CSLOG_ERROR("Vulkan Compute Shader SPIR-V not found: %s", spv1.c_str());
         return false;
     }
 
@@ -1182,7 +1203,7 @@ bool VulkanGraphicsBackend::InitColorConverter(uint32_t dstWidth, uint32_t dstHe
     VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0 };
     vkCreateFence(m_device, &fci, nullptr, &m_compFence);
 
-    VLOG_INFO("Vulkan Compute BGRA->NV12 pipeline ready (%ux%u)", m_nv12Width, m_nv12Height);
+    CSLOG_INFO("Vulkan Compute BGRA->NV12 pipeline ready (%ux%u)", m_nv12Width, m_nv12Height);
     return true;
 }
 
@@ -1316,7 +1337,7 @@ GpuVideoCapabilities VulkanGraphicsBackend::ProbeVideoCapabilities() {
         caps.apiSummary = "Vulkan + Software Fallback";
     }
 
-    VLOG_INFO("Linux GPU Encoders: VA-API=%d NVENC=%d VulkanVideo=%d (%s)",
+    CSLOG_INFO("Linux GPU Encoders: VA-API=%d NVENC=%d VulkanVideo=%d (%s)",
               caps.supportsVaapi ? 1 : 0, caps.supportsNvenc ? 1 : 0,
               caps.supportsVulkanVideo ? 1 : 0, caps.h264EncoderName.c_str());
     return caps;
@@ -1448,6 +1469,7 @@ void VulkanGraphicsBackend::Shutdown() {
     m_teleRunning.store(false, std::memory_order_release);
     if (m_teleThread.joinable()) m_teleThread.join();
 
+    ClearBackgroundImage();
     ShutdownColorConverter();
     ReleasePreviewResources();
     ShutdownImGuiBackend();
@@ -1474,4 +1496,163 @@ void VulkanGraphicsBackend::Shutdown() {
     if (m_window)   { glfwDestroyWindow(m_window); m_window = nullptr; glfwTerminate(); }
 }
 
-} // namespace verdant
+void VulkanGraphicsBackend::ClearBackgroundImage() {
+    if (m_device) WaitIdle();
+    if (m_bgDesc && m_imguiInit) {
+        ImGui_ImplVulkan_RemoveTexture(m_bgDesc);
+    }
+    m_bgDesc = VK_NULL_HANDLE;
+    if (m_device) {
+        if (m_bgView)  { vkDestroyImageView(m_device, m_bgView, nullptr); m_bgView = VK_NULL_HANDLE; }
+        if (m_bgImage) { vkDestroyImage(m_device, m_bgImage, nullptr); m_bgImage = VK_NULL_HANDLE; }
+        if (m_bgMem)   { vkFreeMemory(m_device, m_bgMem, nullptr); m_bgMem = VK_NULL_HANDLE; }
+    }
+    m_bgSrcRgba.clear();
+    m_bgWidth = 0;
+    m_bgHeight = 0;
+}
+
+bool VulkanGraphicsBackend::UploadBgRgbaToGpu(const uint8_t* rgba, uint32_t w, uint32_t h) {
+    if (!m_device || !rgba || w == 0 || h == 0) return false;
+    WaitIdle();
+    if (m_bgDesc && m_imguiInit) {
+        ImGui_ImplVulkan_RemoveTexture(m_bgDesc);
+        m_bgDesc = VK_NULL_HANDLE;
+    }
+    if (m_bgView)  { vkDestroyImageView(m_device, m_bgView, nullptr); m_bgView = VK_NULL_HANDLE; }
+    if (m_bgImage) { vkDestroyImage(m_device, m_bgImage, nullptr); m_bgImage = VK_NULL_HANDLE; }
+    if (m_bgMem)   { vkFreeMemory(m_device, m_bgMem, nullptr); m_bgMem = VK_NULL_HANDLE; }
+
+    const VkDeviceSize byteSize = static_cast<VkDeviceSize>(w) * h * 4;
+    VkImageCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ici.extent = { w, h, 1 };
+    ici.mipLevels = 1;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(m_device, &ici, nullptr, &m_bgImage) != VK_SUCCESS) return false;
+
+    VkMemoryRequirements mr{};
+    vkGetImageMemoryRequirements(m_device, m_bgImage, &mr);
+    VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size,
+                              FindMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) };
+    if (vkAllocateMemory(m_device, &mai, nullptr, &m_bgMem) != VK_SUCCESS) return false;
+    vkBindImageMemory(m_device, m_bgImage, m_bgMem, 0);
+
+    VkBuffer stageBuf = VK_NULL_HANDLE;
+    VkDeviceMemory stageMem = VK_NULL_HANDLE;
+    VkBufferCreateInfo bci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, byteSize,
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr };
+    vkCreateBuffer(m_device, &bci, nullptr, &stageBuf);
+    VkMemoryRequirements bmr{};
+    vkGetBufferMemoryRequirements(m_device, stageBuf, &bmr);
+    VkMemoryAllocateInfo bmai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, bmr.size,
+                               FindMemoryType(bmr.memoryTypeBits,
+                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) };
+    vkAllocateMemory(m_device, &bmai, nullptr, &stageMem);
+    vkBindBufferMemory(m_device, stageBuf, stageMem, 0);
+
+    void* dst = nullptr;
+    vkMapMemory(m_device, stageMem, 0, byteSize, 0, &dst);
+    std::memcpy(dst, rgba, static_cast<size_t>(byteSize));
+    vkUnmapMemory(m_device, stageMem);
+
+    VkCommandBuffer cmd = BeginOneShotCmd();
+    TransitionImageLayout(cmd, m_bgImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkBufferImageCopy region{};
+    region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.imageExtent = { w, h, 1 };
+    vkCmdCopyBufferToImage(cmd, stageBuf, m_bgImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    TransitionImageLayout(cmd, m_bgImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    EndOneShotCmd(cmd);
+
+    vkDestroyBuffer(m_device, stageBuf, nullptr);
+    vkFreeMemory(m_device, stageMem, nullptr);
+
+    VkImageViewCreateInfo ivci{};
+    ivci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    ivci.image = m_bgImage;
+    ivci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ivci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ivci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    vkCreateImageView(m_device, &ivci, nullptr, &m_bgView);
+
+    if (m_imguiInit) {
+        m_bgDesc = ImGui_ImplVulkan_AddTexture(m_linearSampler, m_bgView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    return m_bgDesc != VK_NULL_HANDLE;
+}
+
+bool VulkanGraphicsBackend::LoadBackgroundImage(const std::filesystem::path& path, float blurAmount) {
+    RgbaImage img{};
+    if (!LoadImageRgba(path, img, 2560)) return false;
+    ClearBackgroundImage();
+    m_bgWidth   = img.width;
+    m_bgHeight  = img.height;
+    m_bgSrcRgba = std::move(img.pixels);
+    UpdateBackgroundBlur(blurAmount);
+    return m_bgDesc != VK_NULL_HANDLE;
+}
+
+void VulkanGraphicsBackend::UpdateBackgroundBlur(float blurAmount) {
+    if (m_bgSrcRgba.empty() || m_bgWidth == 0 || m_bgHeight == 0) return;
+    if (blurAmount <= 0.005f) {
+        UploadBgRgbaToGpu(m_bgSrcRgba.data(), m_bgWidth, m_bgHeight);
+        return;
+    }
+    // Fast separable 2-pass box/Gaussian blur approximation cached into GPU VkImage
+    const int radius = std::clamp(static_cast<int>(blurAmount * 18.0f), 1, 18);
+    const int w = static_cast<int>(m_bgWidth);
+    const int h = static_cast<int>(m_bgHeight);
+    std::vector<uint8_t> tmp(m_bgSrcRgba.size());
+    std::vector<uint8_t> out(m_bgSrcRgba.size());
+
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            int r = 0, g = 0, b = 0, cnt = 0;
+            const int x0 = std::max(0, x - radius);
+            const int x1 = std::min(w - 1, x + radius);
+            for (int k = x0; k <= x1; ++k) {
+                const size_t idx = (static_cast<size_t>(y) * w + k) * 4;
+                r += m_bgSrcRgba[idx + 0];
+                g += m_bgSrcRgba[idx + 1];
+                b += m_bgSrcRgba[idx + 2];
+                ++cnt;
+            }
+            const size_t dst = (static_cast<size_t>(y) * w + x) * 4;
+            tmp[dst + 0] = static_cast<uint8_t>(r / cnt);
+            tmp[dst + 1] = static_cast<uint8_t>(g / cnt);
+            tmp[dst + 2] = static_cast<uint8_t>(b / cnt);
+            tmp[dst + 3] = 255;
+        }
+    }
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            int r = 0, g = 0, b = 0, cnt = 0;
+            const int y0 = std::max(0, y - radius);
+            const int y1 = std::min(h - 1, y + radius);
+            for (int k = y0; k <= y1; ++k) {
+                const size_t idx = (static_cast<size_t>(k) * w + x) * 4;
+                r += tmp[idx + 0];
+                g += tmp[idx + 1];
+                b += tmp[idx + 2];
+                ++cnt;
+            }
+            const size_t dst = (static_cast<size_t>(y) * w + x) * 4;
+            out[dst + 0] = static_cast<uint8_t>(r / cnt);
+            out[dst + 1] = static_cast<uint8_t>(g / cnt);
+            out[dst + 2] = static_cast<uint8_t>(b / cnt);
+            out[dst + 3] = 255;
+        }
+    }
+    UploadBgRgbaToGpu(out.data(), m_bgWidth, m_bgHeight);
+}
+
+} // namespace camscreen

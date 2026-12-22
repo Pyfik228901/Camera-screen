@@ -7,7 +7,7 @@
 #include <imgui_impl_dx12.h>
 #include <imgui_impl_win32.h>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -72,7 +72,7 @@ void WinGraphicsBackend::Shutdown() {
 bool WinGraphicsBackend::InitImGuiBackend() {
     if (m_imguiInit) return true;
     if (!ImGui_ImplWin32_Init(m_window.Handle())) {
-        VLOG_ERROR("ImGui_ImplWin32_Init failed.");
+        CSLOG_ERROR("ImGui_ImplWin32_Init failed.");
         return false;
     }
 
@@ -88,7 +88,7 @@ bool WinGraphicsBackend::InitImGuiBackend() {
     initInfo.UserData             = &m_d3d12;
 
     if (!ImGui_ImplDX12_Init(&initInfo)) {
-        VLOG_ERROR("ImGui_ImplDX12_Init failed.");
+        CSLOG_ERROR("ImGui_ImplDX12_Init failed.");
         ImGui_ImplWin32_Shutdown();
         return false;
     }
@@ -173,4 +173,4 @@ GpuVideoCapabilities WinGraphicsBackend::ProbeVideoCapabilities() {
     return D3D12VideoProbe::Probe(m_d3d12.Device());
 }
 
-} // namespace verdant
+} // namespace camscreen

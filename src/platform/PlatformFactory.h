@@ -8,7 +8,7 @@
 
 #include <memory>
 
-namespace verdant {
+namespace camscreen {
 
 // Implemented in src/platform/windows/WinFactory.cpp on Windows
 // and in src/platform/linux/LinuxFactory.cpp on Linux.
@@ -25,4 +25,4 @@ std::unique_ptr<IPlatformSystem>        CreatePlatformSystem();
 bool PlatformRuntimeInit();
 void PlatformRuntimeShutdown();
 
-} // namespace verdant
+} // namespace camscreen

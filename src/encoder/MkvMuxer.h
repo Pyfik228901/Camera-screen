@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 // Native streaming Matroska (.mkv) EBML muxer supporting:
 // - H.264 (V_MPEG4/ISO/AVC) and HEVC (V_MPEGH/ISO/HEVC) Annex-B hardware encoder packets
@@ -78,4 +78,4 @@ private:
     std::vector<PendingAudio> m_pendingAudio;
 };
 
-} // namespace verdant
+} // namespace camscreen

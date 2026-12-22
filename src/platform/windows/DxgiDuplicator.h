@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 // Low-latency GPU monitor capture via DXGI Desktop Duplication API (IDXGIOutputDuplication).
 // Copies frames directly in GPU VRAM with optional software pointer compositing.
@@ -48,4 +48,4 @@ private:
     bool  m_cursorVisible = false;
 };
 
-} // namespace verdant
+} // namespace camscreen

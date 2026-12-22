@@ -1,4 +1,5 @@
 #include "platform/linux/X11ScreenCapture.h"
+#include "core/BrowserDetect.h"
 #include "core/Logger.h"
 #include "platform/linux/VulkanGraphicsBackend.h"
 
@@ -20,7 +21,7 @@
 #include <fstream>
 #include <string_view>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -204,12 +205,18 @@ std::vector<WindowInfo> X11ScreenCapture::EnumerateWindows() {
             wi.height      = static_cast<uint32_t>(wa.height);
             wi.title       = title;
             wi.processName = ReadProcComm(pid);
-            wi.label       = wi.processName.empty() ? wi.title : ("[" + wi.processName + "] " + wi.title);
+            wi.isBrowser   = DetectBrowserWindow(wi.processName, wi.title, wi.browserName, wi.tabTitle);
+            wi.label       = wi.isBrowser
+                ? ("[" + wi.browserName + "] " + wi.tabTitle)
+                : (wi.processName.empty() ? wi.title : ("[" + wi.processName + "] " + wi.title));
             out.push_back(std::move(wi));
         }
         XFree(data);
     }
 
+    std::stable_sort(out.begin(), out.end(), [](const WindowInfo& a, const WindowInfo& b) {
+        return a.isBrowser && !b.isBrowser;
+    });
     XCloseDisplay(dpy);
     return out;
 }
@@ -255,20 +262,35 @@ void X11ScreenCapture::Stop() {
     if (m_thread.joinable()) m_thread.join();
 }
 
+namespace {
+
+std::atomic<bool> g_x11ErrorOccurred{false};
+int NonFatalX11ErrorHandler(Display*, XErrorEvent*) {
+    g_x11ErrorOccurred.store(true, std::memory_order_relaxed);
+    return 0;
+}
+
+} // namespace
+
 void X11ScreenCapture::CaptureLoop(bool isWindow, int32_t x, int32_t y,
                                    uint32_t w, uint32_t h, uint64_t targetWin) {
     Display* dpy = XOpenDisplay(nullptr);
     if (!dpy) {
-        VLOG_ERROR("X11ScreenCapture: XOpenDisplay failed.");
+        CSLOG_ERROR("X11ScreenCapture: XOpenDisplay failed.");
         return;
     }
+
+    XErrorHandler prevHandler = XSetErrorHandler(NonFatalX11ErrorHandler);
+    m_windowStatus.store(WindowCaptureStatus::Ok, std::memory_order_release);
 
     int scr = DefaultScreen(dpy);
     Drawable drawable = isWindow ? static_cast<Drawable>(targetWin) : DefaultRootWindow(dpy);
     if (isWindow) {
+        g_x11ErrorOccurred.store(false, std::memory_order_relaxed);
         XCompositeRedirectWindow(dpy, static_cast<Window>(targetWin), CompositeRedirectAutomatic);
+        XSync(dpy, False);
         XWindowAttributes wa{};
-        if (XGetWindowAttributes(dpy, static_cast<Window>(targetWin), &wa)) {
+        if (XGetWindowAttributes(dpy, static_cast<Window>(targetWin), &wa) && !g_x11ErrorOccurred.load()) {
             w = static_cast<uint32_t>(std::max(64, wa.width));
             h = static_cast<uint32_t>(std::max(64, wa.height));
             Window child = None;
@@ -280,41 +302,93 @@ void X11ScreenCapture::CaptureLoop(bool isWindow, int32_t x, int32_t y,
     XShmSegmentInfo shmInfo{};
     XImage* shmImg = nullptr;
     bool useShm = false;
+    uint32_t shmW = 0, shmH = 0;
 
-    if (XShmQueryExtension(dpy) && w > 0 && h > 0) {
-        shmImg = XShmCreateImage(dpy, DefaultVisual(dpy, scr), static_cast<unsigned>(DefaultDepth(dpy, scr)),
-                                 ZPixmap, nullptr, &shmInfo, w, h);
-        if (shmImg) {
-            shmInfo.shmid = shmget(IPC_PRIVATE, static_cast<size_t>(shmImg->bytes_per_line) * shmImg->height,
-                                   IPC_CREAT | 0600);
-            if (shmInfo.shmid >= 0) {
-                shmInfo.shmaddr = shmImg->data = static_cast<char*>(shmat(shmInfo.shmid, nullptr, 0));
-                shmInfo.readOnly = False;
-                if (shmInfo.shmaddr != reinterpret_cast<char*>(-1) && XShmAttach(dpy, &shmInfo)) {
-                    useShm = true;
+    auto destroyShm = [&]() {
+        if (useShm && shmImg) {
+            XShmDetach(dpy, &shmInfo);
+            shmdt(shmInfo.shmaddr);
+            XDestroyImage(shmImg);
+        } else if (shmImg) {
+            XDestroyImage(shmImg);
+        }
+        shmImg = nullptr;
+        useShm = false;
+        shmW = shmH = 0;
+    };
+
+    auto ensureShm = [&](uint32_t reqW, uint32_t reqH) {
+        if (reqW == 0 || reqH == 0) return;
+        if (useShm && shmImg && shmW == reqW && shmH == reqH) return;
+        destroyShm();
+        if (XShmQueryExtension(dpy)) {
+            shmImg = XShmCreateImage(dpy, DefaultVisual(dpy, scr), static_cast<unsigned>(DefaultDepth(dpy, scr)),
+                                     ZPixmap, nullptr, &shmInfo, reqW, reqH);
+            if (shmImg) {
+                shmInfo.shmid = shmget(IPC_PRIVATE, static_cast<size_t>(shmImg->bytes_per_line) * shmImg->height,
+                                       IPC_CREAT | 0600);
+                if (shmInfo.shmid >= 0) {
+                    shmInfo.shmaddr = shmImg->data = static_cast<char*>(shmat(shmInfo.shmid, nullptr, 0));
+                    shmInfo.readOnly = False;
+                    if (shmInfo.shmaddr != reinterpret_cast<char*>(-1) && XShmAttach(dpy, &shmInfo)) {
+                        useShm = true;
+                        shmW = reqW;
+                        shmH = reqH;
+                    }
+                    shmctl(shmInfo.shmid, IPC_RMID, nullptr);
                 }
-                shmctl(shmInfo.shmid, IPC_RMID, nullptr);
             }
         }
-    }
+    };
 
-    VLOG_INFO("X11 Screen Capture started (%ux%u, MIT-SHM=%s)", w, h, useShm ? "YES" : "NO");
+    ensureShm(w, h);
+    CSLOG_INFO("X11 Screen Capture started (%ux%u, MIT-SHM=%s)", w, h, useShm ? "YES" : "NO");
 
     while (m_running.load(std::memory_order_acquire)) {
         auto t0 = std::chrono::steady_clock::now();
+
+        if (isWindow) {
+            g_x11ErrorOccurred.store(false, std::memory_order_relaxed);
+            XWindowAttributes wa{};
+            Status st = XGetWindowAttributes(dpy, static_cast<Window>(targetWin), &wa);
+            XSync(dpy, False);
+            if (!st || g_x11ErrorOccurred.load(std::memory_order_relaxed)) {
+                m_windowStatus.store(WindowCaptureStatus::Closed, std::memory_order_release);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            if (wa.map_state != IsViewable || wa.width < 16 || wa.height < 16) {
+                m_windowStatus.store(WindowCaptureStatus::Minimized, std::memory_order_release);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            m_windowStatus.store(WindowCaptureStatus::Ok, std::memory_order_release);
+            const uint32_t newW = static_cast<uint32_t>(wa.width);
+            const uint32_t newH = static_cast<uint32_t>(wa.height);
+            if (newW != w || newH != h) {
+                w = newW;
+                h = newH;
+                ensureShm(w, h);
+            }
+            Window child = None;
+            XTranslateCoordinates(dpy, static_cast<Window>(targetWin), DefaultRootWindow(dpy),
+                                  0, 0, &x, &y, &child);
+        }
 
         bool got = false;
         uint8_t* pixels = nullptr;
         uint32_t stride = 0;
         XImage* fallbackImg = nullptr;
 
+        g_x11ErrorOccurred.store(false, std::memory_order_relaxed);
         if (useShm && shmImg) {
-            got = XShmGetImage(dpy, drawable, shmImg, isWindow ? 0 : x, isWindow ? 0 : y, AllPlanes) != 0;
+            got = (XShmGetImage(dpy, drawable, shmImg, isWindow ? 0 : x, isWindow ? 0 : y, AllPlanes) != 0) &&
+                  !g_x11ErrorOccurred.load(std::memory_order_relaxed);
             pixels = reinterpret_cast<uint8_t*>(shmImg->data);
             stride = static_cast<uint32_t>(shmImg->bytes_per_line);
         } else {
             fallbackImg = XGetImage(dpy, drawable, isWindow ? 0 : x, isWindow ? 0 : y, w, h, AllPlanes, ZPixmap);
-            if (fallbackImg) {
+            if (fallbackImg && !g_x11ErrorOccurred.load(std::memory_order_relaxed)) {
                 got = true;
                 pixels = reinterpret_cast<uint8_t*>(fallbackImg->data);
                 stride = static_cast<uint32_t>(fallbackImg->bytes_per_line);
@@ -340,14 +414,9 @@ void X11ScreenCapture::CaptureLoop(bool isWindow, int32_t x, int32_t y,
         }
     }
 
-    if (useShm && shmImg) {
-        XShmDetach(dpy, &shmInfo);
-        shmdt(shmInfo.shmaddr);
-        XDestroyImage(shmImg);
-    } else if (shmImg) {
-        XDestroyImage(shmImg);
-    }
+    destroyShm();
+    XSetErrorHandler(prevHandler);
     XCloseDisplay(dpy);
 }
 
-} // namespace verdant
+} // namespace camscreen

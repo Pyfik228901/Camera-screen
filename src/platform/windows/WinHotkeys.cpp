@@ -1,7 +1,7 @@
 #include "platform/windows/WinHotkeys.h"
 #include "core/Logger.h"
 
-namespace verdant {
+namespace camscreen {
 
 HotkeyManager::~HotkeyManager() {
     UnregisterAll();
@@ -32,7 +32,7 @@ bool HotkeyManager::RegisterOne(int id, const HotkeyBinding& hk) {
         m_registered[id] = true;
         return true;
     }
-    VLOG_WARN("Failed to register global hotkey id=%d (%s), err=%lu",
+    CSLOG_WARN("Failed to register global hotkey id=%d (%s), err=%lu",
               id, FormatBinding(hk).c_str(), GetLastError());
     return false;
 }
@@ -69,4 +69,4 @@ std::string HotkeyManager::FormatBinding(const HotkeyBinding& hk) {
     return s;
 }
 
-} // namespace verdant
+} // namespace camscreen

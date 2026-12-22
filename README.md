@@ -1,4 +1,4 @@
-# VerdantCap
+# Camera-Screen
 
 Кроссплатформенное десктопное приложение на C++20 для аппаратной записи экрана, микрофона и звонков Discord на **Windows 10/11 (DirectX 12)** и **Linux Wayland / X11 (Vulkan + PipeWire)**.
 
@@ -55,16 +55,16 @@ sudo dnf install -y \
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/VerdantCap
+./build/camera-screen
 ```
 
-Системная установка (добавляет бинарник, иконку `verdantcap.png` и пункт меню `verdantcap.desktop`):
+Системная установка (добавляет бинарник, иконку `camera-screen.png` и пункт меню `camera-screen.desktop`):
 ```bash
 sudo cmake --install build --prefix /usr
 ```
 
-- Конфигурация сохраняется в `~/.config/verdantcap/config.json` (или `$XDG_CONFIG_HOME/verdantcap/config.json`).
-- Видеозаписи сохраняются в `~/Videos/VerdantCap`, голосовые записи — в `~/Music/VerdantCap`.
+- Конфигурация сохраняется в `~/.config/Camera-Screen/config.json` (с автоматической миграцией старого конфига при наличии).
+- Видеозаписи сохраняются в `~/Videos/Camera-Screen`, голосовые записи — в `~/Music/Camera-Screen`.
 
 ---
 
@@ -74,18 +74,18 @@ sudo cmake --install build --prefix /usr
 ```powershell
 cmake -B build-msvc -G "Visual Studio 17 2022" -A x64
 cmake --build build-msvc --config Release -j
-.\build-msvc\Release\VerdantCap.exe
+.\build-msvc\Release\Camera-Screen.exe
 ```
 
 ### MinGW-W64 UCRT + Ninja
 ```powershell
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-.\build\VerdantCap.exe
+.\build\Camera-Screen.exe
 ```
 
 ### Сборка Windows-установщика (Inno Setup 6)
-Скрипт установщика находится в `installer/VerdantCap.iss` (поддерживает русский и английский языки, выбор установки для текущего пользователя или всех пользователей и опцию создания ярлыка на рабочем столе). Для автоматической сборки Release-версии и установщика в один шаг используйте `build_installer.bat`:
+Скрипт установщика находится в `installer/Camera-Screen.iss` (поддерживает русский и английский языки, выбор установки для текущего пользователя или всех пользователей и опцию создания ярлыка на рабочем столе). Для автоматической сборки Release-версии и установщика в один шаг используйте `build_installer.bat`:
 
 ```powershell
 # Собрать Release и упаковать установщик одной командой:
@@ -95,6 +95,6 @@ cmake --build build -j
 .\build_installer.bat --skip-build
 
 # Либо вызвать ISCC вручную:
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\VerdantCap.iss
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Camera-Screen.iss
 ```
-Готовый установщик сохраняется в `dist\VerdantCap-Setup-1.0.0-win64.exe`.
+Готовый установщик сохраняется в `dist\Camera-Screen-Setup-1.1.0-win64.exe`.

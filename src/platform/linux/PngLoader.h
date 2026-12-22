@@ -4,7 +4,7 @@
 #include <filesystem>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct RgbaImage {
     uint32_t width = 0;
@@ -16,4 +16,7 @@ struct RgbaImage {
 // Vulkan titlebar logo, and D-Bus StatusNotifierItem IconPixmap).
 bool LoadPngRgba(const std::filesystem::path& path, RgbaImage& outImage);
 
-} // namespace verdant
+// Loads PNG / JPEG / WebP image into RGBA8 (uses libpng for PNG, FFmpeg libavcodec for JPG/WebP/etc.).
+bool LoadImageRgba(const std::filesystem::path& path, RgbaImage& outImage, uint32_t maxDim = 2560);
+
+} // namespace camscreen

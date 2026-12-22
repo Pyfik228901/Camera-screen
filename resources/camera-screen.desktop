@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=VerdantCap
+Name=Camera-Screen
 GenericName=Screen, Voice & Discord Recorder
 GenericName[ru]=Запись экрана, голоса и звонков Discord
 Comment=Hardware-accelerated screen, microphone and Discord call recorder
 Comment[ru]=Аппаратная запись экрана, микрофона и звонков Discord на GPU
-Exec=VerdantCap
-Icon=verdantcap
+Exec=camera-screen
+Icon=camera-screen
 Terminal=false
 Categories=AudioVideo;Recorder;Video;Audio;
 Keywords=screen;recorder;wayland;pipewire;discord;audio;vulkan;
-StartupWMClass=VerdantCap
+StartupWMClass=Camera-Screen

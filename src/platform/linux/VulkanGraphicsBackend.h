@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 struct LinuxVulkanFrame {
     VkImage         image = VK_NULL_HANDLE;
@@ -72,6 +72,13 @@ public:
     bool RecoverDevice() override;
 
     uint64_t AppIconTextureId() const override;
+
+    bool LoadBackgroundImage(const std::filesystem::path& path, float blurAmount) override;
+    void UpdateBackgroundBlur(float blurAmount) override;
+    void ClearBackgroundImage() override;
+    uint64_t BackgroundTextureId() const override { return reinterpret_cast<uint64_t>(m_bgDesc); }
+    uint32_t BackgroundWidth()  const override { return m_bgWidth; }
+    uint32_t BackgroundHeight() const override { return m_bgHeight; }
 
     bool InitColorConverter(uint32_t dstWidth, uint32_t dstHeight, void* interopDevice) override;
     bool ConvertFrameToNv12(const CapturedFrameView& srcFrame,
@@ -175,6 +182,16 @@ private:
     VkImageView     m_iconView = VK_NULL_HANDLE;
     VkDescriptorSet m_iconDesc = VK_NULL_HANDLE;
 
+    // Custom background GPU texture + cached source RGBA for instant blur updates
+    bool UploadBgRgbaToGpu(const uint8_t* rgba, uint32_t width, uint32_t height);
+    std::vector<uint8_t> m_bgSrcRgba;
+    uint32_t             m_bgWidth = 0;
+    uint32_t             m_bgHeight = 0;
+    VkImage              m_bgImage = VK_NULL_HANDLE;
+    VkDeviceMemory       m_bgMem = VK_NULL_HANDLE;
+    VkImageView          m_bgView = VK_NULL_HANDLE;
+    VkDescriptorSet      m_bgDesc = VK_NULL_HANDLE;
+
     // Double-buffered preview ring (DMA-BUF or staged host BGRA)
     mutable std::mutex m_previewMutex;
     std::mutex         m_queueMutex;
@@ -219,4 +236,4 @@ private:
     std::atomic<uint64_t> m_vramBudgetMB{0};
 };
 
-} // namespace verdant
+} // namespace camscreen

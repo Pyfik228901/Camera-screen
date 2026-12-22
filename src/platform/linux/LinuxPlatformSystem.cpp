@@ -4,6 +4,9 @@
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <dbus/dbus.h>
+#ifdef CAMERASCREEN_HAS_PULSEAUDIO
+#include <pulse/simple.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -14,7 +17,7 @@
 #include <unistd.h>
 #include <vector>
 
-namespace verdant {
+namespace camscreen {
 
 namespace {
 
@@ -119,7 +122,7 @@ bool LinuxPlatformSystem::Initialize(IGraphicsBackend*, PlatformCallbacks cb) {
 
     const auto icon1 = ExecutableDirectory() / "assets" / "app_icon.png";
     const auto icon2 = ExecutableDirectory().parent_path() / "assets" / "app_icon.png";
-    const auto icon3 = std::filesystem::path("/usr/share/verdantcap/assets/app_icon.png");
+    const auto icon3 = std::filesystem::path("/usr/share/camera-screen/assets/app_icon.png");
     if (!LoadPngRgba(icon1, m_trayIconRgba) && !LoadPngRgba(icon2, m_trayIconRgba)) {
         LoadPngRgba(icon3, m_trayIconRgba);
     }
@@ -152,17 +155,30 @@ std::filesystem::path LinuxPlatformSystem::DefaultConfigPath() const {
         const char* home = std::getenv("HOME");
         base = (home ? std::filesystem::path(home) : std::filesystem::current_path()) / ".config";
     }
-    return base / "verdantcap" / "config.json";
+    std::filesystem::path dir = base / "Camera-Screen";
+    std::filesystem::path newCfg = dir / "config.json";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (!std::filesystem::exists(newCfg, ec)) {
+        const std::filesystem::path legacy1 = base / "verdantcap" / "config.json";
+        const std::filesystem::path legacy2 = base / "camera-screen" / "config.json";
+        if (std::filesystem::exists(legacy1, ec)) {
+            std::filesystem::copy_file(legacy1, newCfg, std::filesystem::copy_options::skip_existing, ec);
+        } else if (std::filesystem::exists(legacy2, ec)) {
+            std::filesystem::copy_file(legacy2, newCfg, std::filesystem::copy_options::skip_existing, ec);
+        }
+    }
+    return newCfg;
 }
 
 std::filesystem::path LinuxPlatformSystem::DefaultVideoDirectory() const {
-    auto dir = ResolveXdgUserDir("XDG_VIDEOS_DIR", "Videos") / "VerdantCap";
+    auto dir = ResolveXdgUserDir("XDG_VIDEOS_DIR", "Videos") / "Camera-Screen";
     try { std::filesystem::create_directories(dir); } catch (...) {}
     return dir;
 }
 
 std::filesystem::path LinuxPlatformSystem::DefaultMusicDirectory() const {
-    auto dir = ResolveXdgUserDir("XDG_MUSIC_DIR", "Music") / "VerdantCap";
+    auto dir = ResolveXdgUserDir("XDG_MUSIC_DIR", "Music") / "Camera-Screen";
     try { std::filesystem::create_directories(dir); } catch (...) {}
     return dir;
 }
@@ -176,7 +192,7 @@ std::filesystem::path LinuxPlatformSystem::DefaultLogPath() const {
         const char* home = std::getenv("HOME");
         base = (home ? std::filesystem::path(home) : std::filesystem::current_path()) / ".local" / "state";
     }
-    return base / "verdantcap" / "verdantcap.log";
+    return base / "camera-screen" / "camera-screen.log";
 }
 
 std::string LinuxPlatformSystem::FormatHotkey(const HotkeyBinding& hk) const {
@@ -203,7 +219,7 @@ void LinuxPlatformSystem::ApplyHotkeys(const HotkeyBinding& recordHk,
         if (RegisterWaylandPortalHotkeys(recordHk, pauseHk, muteHk)) {
             return;
         }
-        VLOG_INFO("Wayland GlobalShortcuts portal unavailable; attempting XWayland/X11 hotkey fallback.");
+        CSLOG_INFO("Wayland GlobalShortcuts portal unavailable; attempting XWayland/X11 hotkey fallback.");
     }
     StartX11HotkeyThread(recordHk, pauseHk, muteHk);
 }
@@ -368,9 +384,9 @@ bool LinuxPlatformSystem::RegisterWaylandPortalHotkeys(const HotkeyBinding& rec,
             dbus_message_iter_close_container(&scArr, &st);
         };
 
-        addShortcut("toggle_record", "Начать / Остановить запись VerdantCap", rec);
-        addShortcut("toggle_pause",  "Пауза / Продолжить запись VerdantCap", pause);
-        addShortcut("toggle_mute",   "Микрофон Вкл / Выкл VerdantCap", mute);
+        addShortcut("toggle_record", "Начать / Остановить запись Camera-Screen", rec);
+        addShortcut("toggle_pause",  "Пауза / Продолжить запись Camera-Screen", pause);
+        addShortcut("toggle_mute",   "Микрофон Вкл / Выкл Camera-Screen", mute);
 
         dbus_message_iter_close_container(&bArgs, &scArr);
         dbus_message_iter_append_basic(&bArgs, DBUS_TYPE_STRING, &parent);
@@ -427,11 +443,11 @@ int LinuxPlatformSystem::HandleSniMessage(DBusConnection* conn, void* msgPtr, vo
             DBusMessageIter iter{};
             dbus_message_iter_init_append(reply, &iter);
 
-            if (std::strcmp(prop, "Id") == 0)            AppendVariantString(&iter, "verdantcap");
+            if (std::strcmp(prop, "Id") == 0)            AppendVariantString(&iter, "camera-screen");
             else if (std::strcmp(prop, "Category") == 0) AppendVariantString(&iter, "ApplicationStatus");
             else if (std::strcmp(prop, "Status") == 0)   AppendVariantString(&iter, "Active");
-            else if (std::strcmp(prop, "Title") == 0)    AppendVariantString(&iter, "VerdantCap");
-            else if (std::strcmp(prop, "IconName") == 0) AppendVariantString(&iter, "verdantcap");
+            else if (std::strcmp(prop, "Title") == 0)    AppendVariantString(&iter, "Camera-Screen");
+            else if (std::strcmp(prop, "IconName") == 0) AppendVariantString(&iter, "camera-screen");
             else if (std::strcmp(prop, "IconPixmap") == 0) AppendIconPixmapVariant(&iter, self->m_trayIconRgba);
             else if (std::strcmp(prop, "ItemIsMenu") == 0) {
                 DBusMessageIter v{};
@@ -444,7 +460,7 @@ int LinuxPlatformSystem::HandleSniMessage(DBusConnection* conn, void* msgPtr, vo
                 { std::lock_guard<std::mutex> l(self->m_tipMutex); tip = self->m_trayTooltip; }
                 DBusMessageIter v{}, st{}, pixArr{};
                 const char* emptyStr = "";
-                const char* titleStr = "VerdantCap";
+                const char* titleStr = "Camera-Screen";
                 const char* bodyStr  = tip.c_str();
                 dbus_message_iter_open_container(&iter, DBUS_TYPE_VARIANT, "(sa(iiay)ss)", &v);
                 dbus_message_iter_open_container(&v, DBUS_TYPE_STRUCT, nullptr, &st);
@@ -477,7 +493,7 @@ bool LinuxPlatformSystem::InitTrayIcon() {
     dbus_error_init(&err);
     m_dbusConn = dbus_bus_get_private(DBUS_BUS_SESSION, &err);
     if (!m_dbusConn || dbus_error_is_set(&err)) {
-        VLOG_WARN("Linux tray (StatusNotifierItem): session D-Bus unavailable.");
+        CSLOG_WARN("Linux tray (StatusNotifierItem): session D-Bus unavailable.");
         dbus_error_free(&err);
         return false;
     }
@@ -506,7 +522,7 @@ bool LinuxPlatformSystem::InitTrayIcon() {
 
     m_dbusRunning.store(true, std::memory_order_release);
     m_dbusThread = std::thread(&LinuxPlatformSystem::DbusWorkerLoop, this);
-    VLOG_INFO("Linux StatusNotifierItem tray registered (%s).", m_sniServiceName.c_str());
+    CSLOG_INFO("Linux StatusNotifierItem tray registered (%s).", m_sniServiceName.c_str());
     return true;
 }
 
@@ -591,4 +607,73 @@ bool LinuxPlatformSystem::BrowseForFolder(const std::string& titleUtf8, std::str
     return false;
 }
 
-} // namespace verdant
+bool LinuxPlatformSystem::BrowseForImageFile(const std::string& titleUtf8, std::string& outFileUtf8) {
+    int pipefd[2]{-1, -1};
+    if (pipe(pipefd) != 0) return false;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(pipefd[1]);
+        const char* zenArgs[] = {
+            "zenity", "--file-selection", "--title", titleUtf8.c_str(),
+            "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.PNG *.JPG *.JPEG *.WEBP",
+            nullptr
+        };
+        execvp("zenity", const_cast<char* const*>(zenArgs));
+        const char* kdeArgs[] = {
+            "kdialog", "--getopenfilename", ".", "*.png *.jpg *.jpeg *.webp|Images",
+            "--title", titleUtf8.c_str(), nullptr
+        };
+        execvp("kdialog", const_cast<char* const*>(kdeArgs));
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    std::string output;
+    char buf[512];
+    ssize_t n = 0;
+    while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
+        output.append(buf, static_cast<size_t>(n));
+    }
+    close(pipefd[0]);
+
+    int status = 0;
+    if (pid > 0) waitpid(pid, &status, 0);
+    while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) {
+        output.pop_back();
+    }
+    if (!output.empty() && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        outFileUtf8 = output;
+        return true;
+    }
+    return false;
+}
+
+void LinuxPlatformSystem::PlayPcmSoundAsync(const int16_t* stereoPcm, size_t frameCount, uint32_t sampleRate) {
+#ifdef CAMERASCREEN_HAS_PULSEAUDIO
+    if (!stereoPcm || frameCount == 0 || sampleRate == 0) return;
+    std::vector<int16_t> copy(stereoPcm, stereoPcm + frameCount * 2);
+    std::thread([samples = std::move(copy), sampleRate]() {
+        pa_sample_spec ss{};
+        ss.format   = PA_SAMPLE_S16LE;
+        ss.rate     = sampleRate;
+        ss.channels = 2;
+        int err = 0;
+        pa_simple* pa = pa_simple_new(nullptr, "Camera-Screen", PA_STREAM_PLAYBACK,
+                                      nullptr, "UI Sound", &ss, nullptr, nullptr, &err);
+        if (pa) {
+            pa_simple_write(pa, samples.data(), samples.size() * sizeof(int16_t), &err);
+            pa_simple_drain(pa, &err);
+            pa_simple_free(pa);
+        }
+    }).detach();
+#else
+    (void)stereoPcm;
+    (void)frameCount;
+    (void)sampleRate;
+#endif
+}
+
+} // namespace camscreen

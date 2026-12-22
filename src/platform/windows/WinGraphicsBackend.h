@@ -6,7 +6,7 @@
 #include "platform/windows/WinSystemMetrics.h"
 #include "platform/windows/WinWindow.h"
 
-namespace verdant {
+namespace camscreen {
 
 class WinGraphicsBackend final : public IGraphicsBackend {
 public:
@@ -50,6 +50,25 @@ public:
 
     uint64_t AppIconTextureId() const override;
 
+    bool LoadBackgroundImage(const std::filesystem::path& path, float blurAmount) override {
+        return m_d3d12.LoadBackgroundImage(path, blurAmount);
+    }
+    void UpdateBackgroundBlur(float blurAmount) override {
+        m_d3d12.UpdateBackgroundBlur(blurAmount);
+    }
+    void ClearBackgroundImage() override {
+        m_d3d12.ClearBackgroundImage();
+    }
+    uint64_t BackgroundTextureId() const override {
+        auto srv = m_d3d12.GetBackgroundSrv();
+        return srv.IsValid() ? static_cast<uint64_t>(srv.gpu.ptr) : 0;
+    }
+    uint32_t BackgroundWidth()  const override { return m_d3d12.BackgroundWidth(); }
+    uint32_t BackgroundHeight() const override { return m_d3d12.BackgroundHeight(); }
+    void SetWindowBorderColor(uint8_t r, uint8_t g, uint8_t b) override {
+        m_window.SetBorderColor(r, g, b);
+    }
+
     bool InitColorConverter(uint32_t dstWidth, uint32_t dstHeight, void* interopDevice) override;
     bool ConvertFrameToNv12(const CapturedFrameView& srcFrame,
                             const CropUvRect& crop,
@@ -75,4 +94,4 @@ private:
     bool           m_imguiInit = false;
 };
 
-} // namespace verdant
+} // namespace camscreen

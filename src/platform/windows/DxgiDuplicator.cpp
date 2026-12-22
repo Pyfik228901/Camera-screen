@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace verdant {
+namespace camscreen {
 
 using Microsoft::WRL::ComPtr;
 
@@ -35,7 +35,7 @@ bool DxgiDuplicator::Initialize(ID3D11Device* device, ID3D11DeviceContext* conte
     }
 
     if (!matchedOutput) {
-        VLOG_ERROR("DxgiDuplicator: Failed to locate DXGI output for monitor.");
+        CSLOG_ERROR("DxgiDuplicator: Failed to locate DXGI output for monitor.");
         return false;
     }
 
@@ -45,7 +45,7 @@ bool DxgiDuplicator::Initialize(ID3D11Device* device, ID3D11DeviceContext* conte
 
     hr = out1->DuplicateOutput(device, &m_dupl);
     if (FAILED(hr)) {
-        VLOG_WARN("DxgiDuplicator: DuplicateOutput failed: 0x%08lX", hr);
+        CSLOG_WARN("DxgiDuplicator: DuplicateOutput failed: 0x%08lX", hr);
         return false;
     }
 
@@ -71,7 +71,7 @@ bool DxgiDuplicator::Initialize(ID3D11Device* device, ID3D11DeviceContext* conte
     }
 
     m_hasFrame = false;
-    VLOG_INFO("DXGI Desktop Duplication initialized (%ux%u)", m_width, m_height);
+    CSLOG_INFO("DXGI Desktop Duplication initialized (%ux%u)", m_width, m_height);
     return true;
 }
 
@@ -214,4 +214,4 @@ void DxgiDuplicator::CompositeCursorOnTexture(ID3D11Texture2D* dstTexture) {
     }
 }
 
-} // namespace verdant
+} // namespace camscreen
