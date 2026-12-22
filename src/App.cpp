@@ -641,6 +641,74 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
         CSLOG_INFO("[SELF-TEST] UI Sound Engine: 5 procedural presets verified.");
     }
 
+    // Verify DSP Noise/Whisper Suppression (On vs Off) + Discord Voice Auto-Boost
+    {
+        auto measureRmsDb = [](const std::vector<float>& buf) -> float {
+            double s = 0.0;
+            for (float v : buf) s += static_cast<double>(v) * v;
+            float rms = static_cast<float>(std::sqrt(s / std::max<size_t>(1, buf.size())));
+            return rms <= 1e-6f ? -96.0f : 20.0f * std::log10(rms);
+        };
+
+        // 1. Quiet high-frequency whisper/hiss test (~-28 dBFS @ 4200 Hz + noise)
+        constexpr size_t kFrames = 24000; // 0.5 s
+        std::vector<float> whisperSrc(kFrames * 2);
+        uint32_t rng = 0x12345678u;
+        for (size_t i = 0; i < kFrames; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            float n = (static_cast<float>((rng >> 8) & 0xFFFFu) / 32767.5f) - 1.0f;
+            float s = 0.035f * std::sin(2.0f * 3.1415926f * 4200.0f * static_cast<float>(i) / 48000.0f) + 0.025f * n;
+            whisperSrc[i * 2 + 0] = s;
+            whisperSrc[i * 2 + 1] = s;
+        }
+        const float inDb = measureRmsDb(whisperSrc);
+
+        std::vector<float> bufOn = whisperSrc;
+        AudioChannelProcessor procOn(48000);
+        procOn.SetNoiseSuppression(true, 0.85f, true);
+        for (size_t off = 0; off < kFrames; off += 480) {
+            procOn.ProcessStereoInPlace(bufOn.data() + off * 2, 480, true);
+        }
+        std::vector<float> tailOn(bufOn.begin() + (kFrames / 2) * 2, bufOn.end());
+        const float outOnDb = measureRmsDb(tailOn);
+
+        std::vector<float> bufOff = whisperSrc;
+        AudioChannelProcessor procOff(48000);
+        procOff.SetNoiseSuppression(false, 0.85f, true);
+        for (size_t off = 0; off < kFrames; off += 480) {
+            procOff.ProcessStereoInPlace(bufOff.data() + off * 2, 480, true);
+        }
+        std::vector<float> tailOff(bufOff.begin() + (kFrames / 2) * 2, bufOff.end());
+        const float outOffDb = measureRmsDb(tailOff);
+
+        // 2. Quiet Discord peer speech test (~-28 dBFS voiced tone @ 240+560 Hz)
+        std::vector<float> quietDiscord(kFrames * 2);
+        for (size_t i = 0; i < kFrames; ++i) {
+            float t = static_cast<float>(i) / 48000.0f;
+            float s = 0.035f * std::sin(2.0f * 3.1415926f * 240.0f * t) +
+                      0.025f * std::sin(2.0f * 3.1415926f * 560.0f * t);
+            quietDiscord[i * 2 + 0] = s;
+            quietDiscord[i * 2 + 1] = s;
+        }
+        const float discInDb = measureRmsDb(quietDiscord);
+        AudioChannelProcessor discProc(48000);
+        discProc.SetGainDb(8.0f);
+        discProc.SetAutoBoost(true, -14.5f, 14.0f);
+        for (size_t off = 0; off < kFrames; off += 480) {
+            discProc.ProcessStereoInPlace(quietDiscord.data() + off * 2, 480, true);
+        }
+        std::vector<float> discTail(quietDiscord.begin() + (kFrames / 2) * 2, quietDiscord.end());
+        const float discOutDb = measureRmsDb(discTail);
+
+        CSLOG_INFO("[SELF-TEST] Whisper/Noise Suppressor: in=%.1f dB | NS ON=%.1f dB (atten %.1f dB) | NS OFF=%.1f dB",
+                   inDb, outOnDb, inDb - outOnDb, outOffDb);
+        CSLOG_INFO("[SELF-TEST] Discord Voice Boost: in=%.1f dB -> out=%.1f dB (gain %+.1f dB)",
+                   discInDb, discOutDb, discOutDb - discInDb);
+
+        if ((inDb - outOnDb) < 12.0f || std::fabs(inDb - outOffDb) > 1.5f) ++failures;
+        if ((discOutDb - discInDb) < 10.0f || discOutDb > -3.0f) ++failures;
+    }
+
     // Verify corrupted config.json resilience
     {
         auto badCfgPath = outDir / "bad_config.json";

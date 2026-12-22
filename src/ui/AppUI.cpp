@@ -522,7 +522,7 @@ void AppUI::RenderMixerStrip(const char* id, const char* title, VectorIcon icon,
                              bool* enabled, bool showEnableCheck, float* volume, bool* muted,
                              const AudioMeterState& meter, bool showGate, float gateDb,
                              float width, float dpiScale, const std::function<void()>& onChanged,
-                             const std::function<void(UiSoundEvent)>& onSound) {
+                             const std::function<void(UiSoundEvent)>& onSound, int maxVolPct) {
     const auto& P = Theme::Current();
     ImGui::PushID(id);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, P.BgCard);
@@ -569,7 +569,7 @@ void AppUI::RenderMixerStrip(const char* id, const char* title, VectorIcon icon,
 
     ImGui::SetNextItemWidth(innerW);
     int pct = static_cast<int>(std::lround((*volume) * 100.0f));
-    if (ImGui::SliderInt("##Vol", &pct, 0, 150, "%d%%")) {
+    if (ImGui::SliderInt("##Vol", &pct, 0, maxVolPct, "%d%%")) {
         *volume = static_cast<float>(pct) / 100.0f;
         if (onChanged) onChanged();
     }
@@ -623,7 +623,7 @@ void AppUI::RenderScreenView(UiRenderContext& ctx, const UiActionCallbacks& cb) 
             if (cb.onPortalSelectSource) cb.onPortalSelectSource();
         }
     } else {
-        const float rightControlsW = (cfg.captureSource == CaptureSourceType::Region ? 275.0f : 145.0f) * dpi;
+        const float rightControlsW = (cfg.captureSource == CaptureSourceType::Region ? 395.0f : 265.0f) * dpi;
         const float comboW = std::max(140.0f * dpi, ImGui::GetContentRegionAvail().x - rightControlsW);
         ImGui::SetNextItemWidth(comboW);
 
@@ -714,7 +714,7 @@ void AppUI::RenderScreenView(UiRenderContext& ctx, const UiActionCallbacks& cb) 
     }
     ImGui::EndDisabled();
 
-    ImGui::SameLine(0, 12.0f * dpi);
+    ImGui::SameLine(0, 10.0f * dpi);
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, P.TextSecondary);
     ImGui::TextUnformatted("Курсор");
@@ -724,6 +724,19 @@ void AppUI::RenderScreenView(UiRenderContext& ctx, const UiActionCallbacks& cb) 
     if (UiWidgets::CapsuleToggle("##CursorTgl", &cfg.captureCursor, dpi)) {
         PlayClick(cb, UiSoundEvent::Toggle);
         if (cb.onCaptureTargetChanged) cb.onCaptureTargetChanged();
+    }
+
+    ImGui::SameLine(0, 10.0f * dpi);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 4.0f * dpi);
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, cfg.noiseSuppressionEnabled ? P.AccentHover : P.TextSecondary);
+    ImGui::TextUnformatted("Шумодав");
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 6.0f * dpi);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f * dpi);
+    if (UiWidgets::CapsuleToggle("##ScreenNsTgl", &cfg.noiseSuppressionEnabled, dpi)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
     }
 
     ImGui::EndChild();
@@ -820,7 +833,7 @@ void AppUI::RenderScreenView(UiRenderContext& ctx, const UiActionCallbacks& cb) 
                      VectorIcon::Headphones, VectorIcon::SpeakerMuted,
                      winAudioIsolated ? &dummyTrue : &cfg.recordDiscordAudio, !winAudioIsolated,
                      &cfg.discordVolume, &cfg.discordMuted,
-                     disM, false, -60.0f, stripW, dpi, cb.onAudioConfigChanged, cb.onPlayUiSound);
+                     disM, false, -60.0f, stripW, dpi, cb.onAudioConfigChanged, cb.onPlayUiSound, 250);
 }
 
 void AppUI::RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb) {
@@ -836,8 +849,8 @@ void AppUI::RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb) {
     if (ctx.audio) ctx.audio->CopyMicWaveform(wave);
 
     const float itemSp = ImGui::GetStyle().ItemSpacing.y;
-    const float controlsH = 264.0f * dpi;
-    const float waveCardH = std::max(170.0f * dpi, availH - controlsH - (12.0f * dpi + itemSp * 2.0f));
+    const float controlsH = 294.0f * dpi;
+    const float waveCardH = std::max(150.0f * dpi, availH - controlsH - (12.0f * dpi + itemSp * 2.0f));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, P.BgCard);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * dpi, 14.0f * dpi));
@@ -864,12 +877,17 @@ void AppUI::RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb) {
 
     const float plotW = ImGui::GetContentRegionAvail().x;
     const float plotH = std::max(90.0f * dpi, ImGui::GetContentRegionAvail().y - 26.0f * dpi);
+    const char* waveLabel = "ПРЯМОЙ СИГНАЛ (ШУМОПОДАВЛЕНИЕ ВЫКЛ)";
+    if (cfg.noiseSuppressionEnabled && cfg.whisperSuppressionEnabled) {
+        waveLabel = "ШУМОПОДАВЛЕНИЕ + АНТИ-ШЁПОТ АКТИВНЫ (48 кГц)";
+    } else if (cfg.noiseSuppressionEnabled) {
+        waveLabel = "СПЕКТРАЛЬНОЕ ШУМОПОДАВЛЕНИЕ АКТИВНО (48 кГц)";
+    } else if (cfg.noiseGateEnabled) {
+        waveLabel = micM.gateOpen ? "NOISE GATE: СИГНАЛ ПРОХОДИТ" : "NOISE GATE: ПОРОГ ЗАКРЫТ";
+    }
     UiWidgets::DrawWaveform("##MicWave", wave.data(), wave.size(),
                             P.VisualizerLeft, cfg.noiseGateEnabled, cfg.noiseGateThresholdDb,
-                            ImVec2(plotW, plotH), dpi,
-                            cfg.noiseGateEnabled
-                                ? (micM.gateOpen ? "ШУМОПОДАВИТЕЛЬ: СИГНАЛ ПРОХОДИТ" : "ШУМОПОДАВИТЕЛЬ: ПОРОГ ЗАКРЫТ")
-                                : "ПРЯМОЙ СИГНАЛ (48 кГц СТЕРЕО)");
+                            ImVec2(plotW, plotH), dpi, waveLabel);
 
     ImGui::Dummy(ImVec2(0, 8.0f * dpi));
     UiWidgets::DrawVuMeter("##VoiceVu", micM.rmsDb, micM.peakHoldDb, cfg.micMuted,
@@ -967,19 +985,41 @@ void AppUI::RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb) {
     ImGui::BeginChild("##VoiceDspCard", ImVec2(colW, controlsH), true);
 
     ImGui::PushFont(ctx.fonts->bold);
-    ImGui::TextUnformatted("Обработка в реальном времени");
+    ImGui::TextUnformatted("Шумоподавление и обработка голоса");
     ImGui::PopFont();
-    ImGui::Dummy(ImVec2(0, 8.0f * dpi));
+    ImGui::Dummy(ImVec2(0, 6.0f * dpi));
 
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Шумоподавление (Вкл / Выкл)");
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 46.0f * dpi);
+    if (UiWidgets::CapsuleToggle("##VoiceNsTgl", &cfg.noiseSuppressionEnabled, dpi)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+
+    ImGui::BeginDisabled(!cfg.noiseSuppressionEnabled);
+    int nsPct = static_cast<int>(std::lround(cfg.noiseSuppressionStrength * 100.0f));
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    if (ImGui::SliderInt("##VoiceNsStr", &nsPct, 0, 100, "Сила шумоподавления: %d%%")) {
+        cfg.noiseSuppressionStrength = static_cast<float>(nsPct) / 100.0f;
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+    if (ImGui::Checkbox("Убирать лишний шёпот, дыхание и фоновую речь", &cfg.whisperSuppressionEnabled)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Dummy(ImVec2(0, 4.0f * dpi));
     ImGui::PushStyleColor(ImGuiCol_Text, P.TextSecondary);
-    ImGui::Text("Усиление (Gain): %+.1f дБ", cfg.micGainDb);
+    ImGui::Text("Усиление микрофона (Gain): %+.1f дБ", cfg.micGainDb);
     ImGui::PopStyleColor();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     if (ImGui::SliderFloat("##MicGain", &cfg.micGainDb, -24.0f, 24.0f, "")) {
         if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
     }
 
-    ImGui::Dummy(ImVec2(0, 8.0f * dpi));
+    ImGui::Dummy(ImVec2(0, 4.0f * dpi));
     ImGui::AlignTextToFramePadding();
     ImGui::Text("Порог шума (Noise Gate): %.0f дБ", cfg.noiseGateThresholdDb);
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 46.0f * dpi);
@@ -995,7 +1035,7 @@ void AppUI::RenderVoiceView(UiRenderContext& ctx, const UiActionCallbacks& cb) {
     }
     ImGui::EndDisabled();
 
-    ImGui::Dummy(ImVec2(0, 4.0f * dpi));
+    ImGui::Dummy(ImVec2(0, 2.0f * dpi));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Отключить микрофон (Mute)");
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 46.0f * dpi);
@@ -1017,7 +1057,7 @@ void AppUI::RenderDiscordView(UiRenderContext& ctx, const UiActionCallbacks& cb)
     const float availW = ImGui::GetContentRegionAvail().x;
     const float availH = ImGui::GetContentRegionAvail().y;
 
-    const float topCardH = 116.0f * dpi;
+    const float topCardH = 156.0f * dpi;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, P.BgCard);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * dpi, 12.0f * dpi));
     ImGui::BeginChild("##DiscordTopCard", ImVec2(availW, topCardH), true,
@@ -1060,9 +1100,32 @@ void AppUI::RenderDiscordView(UiRenderContext& ctx, const UiActionCallbacks& cb)
         "Сведение в одну дорожку (Discord + Микрофон)",
         "Мультитрек (раздельные дорожки: Discord и Микрофон)"
     };
-    if (UiWidgets::SegmentedPills("##DiscTrackSeg", &trackMode, trackLabels, 2, 36.0f * dpi, dpi)) {
+    if (UiWidgets::SegmentedPills("##DiscTrackSeg", &trackMode, trackLabels, 2, 34.0f * dpi, dpi)) {
         PlayClick(cb);
         cfg.discordMultitrack = (trackMode == 1);
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Dummy(ImVec2(0, 6.0f * dpi));
+    ImGui::SetNextItemWidth(220.0f * dpi);
+    if (ImGui::SliderFloat("##DiscGain", &cfg.discordGainDb, -12.0f, 24.0f, "Усиление собеседников: %+.0f дБ")) {
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+    ImGui::SameLine(0, 14.0f * dpi);
+    if (ImGui::Checkbox("Автоусиление собеседников", &cfg.discordAutoBoost)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+    ImGui::SameLine(0, 18.0f * dpi);
+    if (ImGui::Checkbox("Шумодав микрофона", &cfg.noiseSuppressionEnabled)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
+    }
+    ImGui::SameLine(0, 12.0f * dpi);
+    ImGui::BeginDisabled(!cfg.noiseSuppressionEnabled);
+    if (ImGui::Checkbox("Убирать шёпот", &cfg.whisperSuppressionEnabled)) {
+        PlayClick(cb, UiSoundEvent::Toggle);
+        if (cb.onAudioConfigChanged) cb.onAudioConfigChanged();
     }
     ImGui::EndDisabled();
 
@@ -1108,7 +1171,7 @@ void AppUI::RenderDiscordView(UiRenderContext& ctx, const UiActionCallbacks& cb)
 
     RenderMixerStrip("CallDisc", "Собеседники (Discord)", VectorIcon::Headphones, VectorIcon::SpeakerMuted,
                      nullptr, false, &cfg.discordVolume, &cfg.discordMuted,
-                     disM, false, -60.0f, stripW, dpi, cb.onAudioConfigChanged, cb.onPlayUiSound);
+                     disM, false, -60.0f, stripW, dpi, cb.onAudioConfigChanged, cb.onPlayUiSound, 250);
     ImGui::SameLine(0, gap);
     RenderMixerStrip("CallMic", "Ваш микрофон", VectorIcon::Mic, VectorIcon::MicMuted,
                      nullptr, false, &cfg.micVolume, &cfg.micMuted,

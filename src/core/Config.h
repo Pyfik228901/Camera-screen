@@ -44,16 +44,21 @@ struct AppConfig {
     bool  discordMuted  = false;
 
     // Voice DSP
-    float micGainDb            = 0.0f;   // -24 .. +24 dB
-    bool  noiseGateEnabled     = true;
-    float noiseGateThresholdDb = -42.0f; // -60 .. -10 dB
-    VoiceFormat voiceFormat    = VoiceFormat::WAV;
-    int audioBitrateKbps       = 192;    // 96 .. 320
+    float micGainDb                 = 0.0f;   // -24 .. +24 dB
+    bool  noiseSuppressionEnabled   = true;   // Real-time spectral noise suppression (On / Off)
+    float noiseSuppressionStrength  = 0.75f;  // 0.0 .. 1.0
+    bool  whisperSuppressionEnabled = true;   // Suppress quiet whispers, breath & faint background speech
+    bool  noiseGateEnabled          = true;
+    float noiseGateThresholdDb      = -42.0f; // -60 .. -10 dB
+    VoiceFormat voiceFormat         = VoiceFormat::WAV;
+    int audioBitrateKbps            = 192;    // 96 .. 320
 
     // Discord Call mode
-    bool discordMultitrack    = true;  // true = separate tracks, false = mixed single track
-    bool discordCaptureVideo  = false; // Optional capture of Discord window
-    bool discordAllowFallback = true;  // Fallback to system loopback if process capture unavailable
+    bool  discordMultitrack    = true;  // true = separate tracks, false = mixed single track
+    bool  discordCaptureVideo  = false; // Optional capture of Discord window
+    bool  discordAllowFallback = true;  // Fallback to system loopback if process capture unavailable
+    float discordGainDb        = 8.0f;  // -12 .. +24 dB boost for quiet Discord peers
+    bool  discordAutoBoost     = true;  // Real-time voice leveler / AGC for Discord peers
 
     // Video encoding
     VideoCodec       videoCodec       = VideoCodec::H264;

@@ -62,11 +62,13 @@ void AppConfig::Sanitize(const std::string& defaultVideoDir, const std::string& 
         audioDirectory = defaultAudioDir.empty() ? outputDirectory : defaultAudioDir;
     }
     monitorIndex         = std::max(0, monitorIndex);
-    micVolume            = SafeFloat(micVolume, 1.0f, 0.0f, 2.0f);
-    systemVolume         = SafeFloat(systemVolume, 0.85f, 0.0f, 2.0f);
-    discordVolume        = SafeFloat(discordVolume, 1.0f, 0.0f, 2.0f);
-    micGainDb            = SafeFloat(micGainDb, 0.0f, -24.0f, 24.0f);
-    noiseGateThresholdDb = SafeFloat(noiseGateThresholdDb, -42.0f, -60.0f, -10.0f);
+    micVolume                 = SafeFloat(micVolume, 1.0f, 0.0f, 2.5f);
+    systemVolume              = SafeFloat(systemVolume, 0.85f, 0.0f, 2.5f);
+    discordVolume             = SafeFloat(discordVolume, 1.0f, 0.0f, 2.5f);
+    micGainDb                 = SafeFloat(micGainDb, 0.0f, -24.0f, 24.0f);
+    noiseSuppressionStrength  = SafeFloat(noiseSuppressionStrength, 0.75f, 0.0f, 1.0f);
+    noiseGateThresholdDb      = SafeFloat(noiseGateThresholdDb, -42.0f, -60.0f, -10.0f);
+    discordGainDb             = SafeFloat(discordGainDb, 8.0f, -12.0f, 24.0f);
     audioBitrateKbps     = std::clamp(audioBitrateKbps, 96, 320);
     targetFps            = std::clamp(targetFps, 15, 120);
     videoBitrateMbps     = std::clamp(videoBitrateMbps, 2, 80);
@@ -182,15 +184,20 @@ bool AppConfig::Load(const std::filesystem::path& path,
         systemMuted    = getBool("systemMuted", false);
         discordMuted   = getBool("discordMuted", false);
 
-        micGainDb            = getFloat("micGainDb", 0.0f);
-        noiseGateEnabled     = getBool("noiseGateEnabled", true);
-        noiseGateThresholdDb = getFloat("noiseGateThresholdDb", -42.0f);
-        voiceFormat          = static_cast<VoiceFormat>(std::clamp(getInt("voiceFormat", 0), 0, 3));
-        audioBitrateKbps     = getInt("audioBitrateKbps", 192);
+        micGainDb                 = getFloat("micGainDb", 0.0f);
+        noiseSuppressionEnabled   = getBool("noiseSuppressionEnabled", true);
+        noiseSuppressionStrength  = getFloat("noiseSuppressionStrength", 0.75f);
+        whisperSuppressionEnabled = getBool("whisperSuppressionEnabled", true);
+        noiseGateEnabled          = getBool("noiseGateEnabled", true);
+        noiseGateThresholdDb      = getFloat("noiseGateThresholdDb", -42.0f);
+        voiceFormat               = static_cast<VoiceFormat>(std::clamp(getInt("voiceFormat", 0), 0, 3));
+        audioBitrateKbps          = getInt("audioBitrateKbps", 192);
 
         discordMultitrack    = getBool("discordMultitrack", true);
         discordCaptureVideo  = getBool("discordCaptureVideo", false);
         discordAllowFallback = getBool("discordAllowFallback", true);
+        discordGainDb        = getFloat("discordGainDb", 8.0f);
+        discordAutoBoost     = getBool("discordAutoBoost", true);
 
         videoCodec       = static_cast<VideoCodec>(std::clamp(getInt("videoCodec", 0), 0, 1));
         videoContainer   = static_cast<VideoContainer>(std::clamp(getInt("videoContainer", 0), 0, 1));
@@ -299,15 +306,20 @@ bool AppConfig::Save(const std::filesystem::path& path) const {
         j["systemMuted"]    = systemMuted;
         j["discordMuted"]   = discordMuted;
 
-        j["micGainDb"]            = micGainDb;
-        j["noiseGateEnabled"]     = noiseGateEnabled;
-        j["noiseGateThresholdDb"] = noiseGateThresholdDb;
-        j["voiceFormat"]          = static_cast<int>(voiceFormat);
-        j["audioBitrateKbps"]     = audioBitrateKbps;
+        j["micGainDb"]                 = micGainDb;
+        j["noiseSuppressionEnabled"]   = noiseSuppressionEnabled;
+        j["noiseSuppressionStrength"]  = noiseSuppressionStrength;
+        j["whisperSuppressionEnabled"] = whisperSuppressionEnabled;
+        j["noiseGateEnabled"]          = noiseGateEnabled;
+        j["noiseGateThresholdDb"]      = noiseGateThresholdDb;
+        j["voiceFormat"]               = static_cast<int>(voiceFormat);
+        j["audioBitrateKbps"]          = audioBitrateKbps;
 
         j["discordMultitrack"]    = discordMultitrack;
         j["discordCaptureVideo"]  = discordCaptureVideo;
         j["discordAllowFallback"] = discordAllowFallback;
+        j["discordGainDb"]        = discordGainDb;
+        j["discordAutoBoost"]     = discordAutoBoost;
 
         j["videoCodec"]       = static_cast<int>(videoCodec);
         j["videoContainer"]   = static_cast<int>(videoContainer);

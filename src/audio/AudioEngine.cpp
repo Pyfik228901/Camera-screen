@@ -89,10 +89,16 @@ float AudioEngine::CurrentReactiveAudioLevel() const {
 
 void AudioEngine::ApplyConfig(const AppConfig& config) {
     m_micProc.SetGainDb(config.micGainDb);
+    m_micProc.SetNoiseSuppression(config.noiseSuppressionEnabled,
+                                  config.noiseSuppressionStrength,
+                                  config.whisperSuppressionEnabled);
     m_micProc.SetNoiseGate(config.noiseGateEnabled, config.noiseGateThresholdDb);
     m_micProc.SetVolumeAndMute(config.micVolume, config.micMuted);
 
     m_sysProc.SetVolumeAndMute(config.systemVolume, config.systemMuted);
+
+    m_discordProc.SetGainDb(config.discordGainDb);
+    m_discordProc.SetAutoBoost(config.discordAutoBoost, -14.5f, 14.0f);
     m_discordProc.SetVolumeAndMute(config.discordVolume, config.discordMuted);
 
     if (m_running.load(std::memory_order_acquire)) {
@@ -244,6 +250,12 @@ void AudioEngine::MixerLoop() {
         size_t discRead = (m_discordRunning && m_discordCap)
             ? m_discordCap->PopSamples(discBuf, kBlockFloats) : 0;
         if (discRead < kBlockFloats) {
+            if (discRead >= 16) {
+                for (size_t i = 0; i < 16; ++i) {
+                    const float g = 1.0f - static_cast<float>(i) / 16.0f;
+                    discBuf[discRead - 16 + i] *= g;
+                }
+            }
             std::memset(discBuf + discRead, 0, (kBlockFloats - discRead) * sizeof(float));
         }
 
@@ -253,7 +265,7 @@ void AudioEngine::MixerLoop() {
         if (sysRead > 0) m_sysProc.ProcessStereoInPlace(sysBuf, kBlockFrames, false);
         else             m_sysProc.PushSilence(kBlockFrames);
 
-        if (discRead > 0) m_discordProc.ProcessStereoInPlace(discBuf, kBlockFrames, false);
+        if (discRead > 0) m_discordProc.ProcessStereoInPlace(discBuf, kBlockFrames, true);
         else              m_discordProc.PushSilence(kBlockFrames);
 
         const bool isRec = m_recording.load(std::memory_order_acquire);

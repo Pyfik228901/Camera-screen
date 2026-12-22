@@ -98,7 +98,7 @@ private:
                           bool* enabled, bool showEnableCheck, float* volume, bool* muted,
                           const AudioMeterState& meter, bool showGate, float gateDb,
                           float width, float dpiScale, const std::function<void()>& onChanged,
-                          const std::function<void(UiSoundEvent)>& onSound);
+                          const std::function<void(UiSoundEvent)>& onSound, int maxVolPct = 150);
 
     void HandleHotkeyCapture(AppConfig& cfg, const UiActionCallbacks& cb);
 

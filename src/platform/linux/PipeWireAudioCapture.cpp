@@ -424,13 +424,24 @@ void PipeWireDiscordCapture::OnRegistryGlobal(void* data, uint32_t id, uint32_t,
     }
 
     if (!matched) return;
+
+    // Prefer Discord's actual voice call playback node (WEBRTC VoiceEngine / Voice) over UI notification nodes
+    auto isVoiceNode = [](const char* s) {
+        if (!s) return false;
+        std::string low(s);
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return low.find("webrtc") != std::string::npos || low.find("voice") != std::string::npos;
+    };
+    const bool candidateIsVoice = isVoiceNode(mediaNm) || isVoiceNode(nodeNm) || isVoiceNode(appName);
     if (self->m_boundNodeId == id && self->m_stream != nullptr) return;
+    if (self->m_stream != nullptr && self->m_boundIsVoiceNode && !candidateIsVoice) return;
 
     const char* serialStr = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
     const std::string targetObj = serialStr ? serialStr : std::to_string(id);
     const std::string label     = appName ? appName : (appBin ? appBin : "Process");
 
     self->m_boundNodeId = id;
+    self->m_boundIsVoiceNode = candidateIsVoice;
     self->ConnectStreamToNode(targetObj, label, pid);
 }
 
@@ -439,6 +450,7 @@ void PipeWireDiscordCapture::OnRegistryGlobalRemove(void* data, uint32_t id) {
     if (self && self->m_boundNodeId == id) {
         self->DisconnectStreamLocked();
         self->m_boundNodeId = 0;
+        self->m_boundIsVoiceNode = false;
         self->m_activePid.store(0, std::memory_order_release);
         self->SetStatus(ProcessLoopbackState::SearchingDiscord, "Аудиопоток Discord завершён — ожидание...");
     }

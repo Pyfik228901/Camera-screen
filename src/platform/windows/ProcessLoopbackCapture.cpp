@@ -186,19 +186,40 @@ DiscordProcessInfo ProcessLoopbackCapture::DetectDiscordProcess() {
 
     if (discordProcs.empty()) return result;
 
-    // Pick the root Discord process whose parent is NOT another Discord process so
-    // PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE covers every child audio utility process.
+    // Pick the root Discord process that owns the LARGEST subtree of child processes
+    // (Electron main process hosting AudioService + renderer/discord_voice.node),
+    // rather than an unrelated helper/updater root with 0 children.
+    std::unordered_map<DWORD, int> descendantCount;
+    for (const auto& p : discordProcs) {
+        DWORD cur = p.pid;
+        for (int hops = 0; hops < 8; ++hops) {
+            DWORD parent = 0;
+            for (const auto& q : discordProcs) {
+                if (q.pid == cur) { parent = q.parentPid; break; }
+            }
+            if (parent == 0 || isDiscordPid.find(parent) == isDiscordPid.end()) {
+                descendantCount[cur] += 1;
+                break;
+            }
+            cur = parent;
+        }
+    }
+
     const ProcEntry* root = &discordProcs.front();
+    int bestTreeSize = -1;
     for (const auto& p : discordProcs) {
         if (isDiscordPid.find(p.parentPid) == isDiscordPid.end()) {
-            root = &p;
-            break;
+            const int sz = descendantCount[p.pid];
+            if (sz > bestTreeSize) {
+                bestTreeSize = sz;
+                root = &p;
+            }
         }
     }
 
     result.rootPid = root->pid;
     result.exeName = WideToUtf8(root->name);
-    result.childCount = static_cast<int>(discordProcs.size());
+    result.childCount = (bestTreeSize > 0) ? bestTreeSize : static_cast<int>(discordProcs.size());
     return result;
 }
 
@@ -258,15 +279,24 @@ bool ProcessLoopbackCapture::RunAudioClientLoop(IAudioClient* client, bool isPro
     if (!client) return false;
 
     WAVEFORMATEX wf = MakeProcessLoopbackFormat();
-    DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-    if (!isProcessLoopback) {
-        flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    }
+    // Request AUTOCONVERTPCM + SRC_DEFAULT_QUALITY for clean 48 kHz conversion even on 44.1 kHz endpoints;
+    // fall back progressively if a specific Windows build/driver rejects any optional flag.
+    const DWORD baseFlags = AUDCLNT_STREAMFLAGS_LOOPBACK;
+    const DWORD attempts[4] = {
+        baseFlags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        baseFlags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        baseFlags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        baseFlags
+    };
 
-    HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200000, 0, &wf, nullptr);
-    if (FAILED(hr)) {
-        flags &= ~AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200000, 0, &wf, nullptr);
+    DWORD flags = baseFlags;
+    HRESULT hr = E_FAIL;
+    for (DWORD f : attempts) {
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, f, 100000 /* 10 ms */, 0, &wf, nullptr);
+        if (SUCCEEDED(hr)) {
+            flags = f;
+            break;
+        }
     }
     if (FAILED(hr)) {
         CSLOG_WARN("ProcessLoopback: IAudioClient::Initialize failed: 0x%08lX", hr);

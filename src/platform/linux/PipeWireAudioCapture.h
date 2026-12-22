@@ -107,6 +107,7 @@ private:
 
     uint32_t m_boundNodeId = 0;
     uint32_t m_requestedPid = 0;
+    bool     m_boundIsVoiceNode = false;
     bool     m_allowFallback = true;
     std::string m_processHint;
 
