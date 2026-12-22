@@ -85,13 +85,16 @@ cmake --build build -j
 ```
 
 ### Сборка Windows-установщика (Inno Setup 6)
-Скрипт установщика находится в `installer/VerdantCap.iss` (поддерживает русский и английский языки, выбор установки для текущего пользователя или всех пользователей и опцию создания ярлыка на рабочем столе):
+Скрипт установщика находится в `installer/VerdantCap.iss` (поддерживает русский и английский языки, выбор установки для текущего пользователя или всех пользователей и опцию создания ярлыка на рабочем столе). Для автоматической сборки Release-версии и установщика в один шаг используйте `build_installer.bat`:
 
 ```powershell
-# После сборки Release-версии (CMake + MSVC или MinGW):
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\VerdantCap.iss
+# Собрать Release и упаковать установщик одной командой:
+.\build_installer.bat
 
-# Или с явным указанием каталога сборки:
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DBuildDir="..\build-msvc\Release" installer\VerdantCap.iss
+# Или только пересобрать установщик без повторной компиляции C++:
+.\build_installer.bat --skip-build
+
+# Либо вызвать ISCC вручную:
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\VerdantCap.iss
 ```
 Готовый установщик сохраняется в `dist\VerdantCap-Setup-1.0.0-win64.exe`.
