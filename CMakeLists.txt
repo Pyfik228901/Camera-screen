@@ -147,7 +147,7 @@ if(WIN32)
             -municode
             $<$<CONFIG:Release>:-O2>
         )
-        target_link_options(VerdantCap PRIVATE -municode -static-libgcc -static-libstdc++)
+        target_link_options(VerdantCap PRIVATE -municode -static -static-libgcc -static-libstdc++)
     endif()
 
     target_link_libraries(VerdantCap PRIVATE

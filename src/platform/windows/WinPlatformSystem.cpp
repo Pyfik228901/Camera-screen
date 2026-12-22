@@ -75,7 +75,20 @@ std::filesystem::path WinPlatformSystem::ExecutableDirectory() const {
 }
 
 std::filesystem::path WinPlatformSystem::DefaultConfigPath() const {
-    return ExecutableDirectory() / "config.json";
+    const auto portable = ExecutableDirectory() / "config.json";
+    std::error_code ec;
+    if (std::filesystem::exists(portable, ec)) {
+        return portable;
+    }
+
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)) && p) {
+        std::filesystem::path dir = std::filesystem::path(p) / "VerdantCap";
+        CoTaskMemFree(p);
+        std::filesystem::create_directories(dir, ec);
+        if (!ec) return dir / "config.json";
+    }
+    return portable;
 }
 
 std::filesystem::path WinPlatformSystem::DefaultVideoDirectory() const {
@@ -96,6 +109,14 @@ std::filesystem::path WinPlatformSystem::DefaultMusicDirectory() const {
 }
 
 std::filesystem::path WinPlatformSystem::DefaultLogPath() const {
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)) && p) {
+        std::filesystem::path dir = std::filesystem::path(p) / "VerdantCap";
+        CoTaskMemFree(p);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (!ec) return dir / "verdantcap.log";
+    }
     return ExecutableDirectory() / "verdantcap.log";
 }
 
