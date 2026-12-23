@@ -19,6 +19,7 @@ bool WinCompressedAudioWriter::Open(const std::filesystem::path& path, VoiceForm
     m_channels = channels;
     m_bitrateKbps = std::clamp(bitrateKbps, 96, 192);
     m_approxBytes = 0;
+    m_lastPtsHns = -1;
 
     std::filesystem::path actualPath = path;
     if (format == VoiceFormat::OGG) {
@@ -95,14 +96,19 @@ bool WinCompressedAudioWriter::WriteFloatBlock(const float* interleaved, size_t 
     buf->Unlock();
     buf->SetCurrentLength(byteLen);
 
+    const int64_t durHns = static_cast<int64_t>((frameCount * 10000000ULL) / m_sampleRate);
+    if (m_lastPtsHns >= 0 && timestampHns <= m_lastPtsHns) {
+        timestampHns = m_lastPtsHns + durHns;
+    }
+
     ComPtr<IMFSample> sample;
     if (FAILED(MFCreateSample(&sample))) return false;
     sample->AddBuffer(buf.Get());
     sample->SetSampleTime(timestampHns);
-    const int64_t durHns = static_cast<int64_t>((frameCount * 10000000ULL) / m_sampleRate);
     sample->SetSampleDuration(durHns);
 
     if (SUCCEEDED(m_mfWriter->WriteSample(m_streamIdx, sample.Get()))) {
+        m_lastPtsHns = timestampHns;
         m_approxBytes += static_cast<uint64_t>((durHns * m_bitrateKbps * 1000LL) / (8LL * 10000000LL));
         return true;
     }

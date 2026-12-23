@@ -173,11 +173,15 @@ bool MediaFoundationEncoder::InitMp4SinkWriter(VideoCodec codec) {
     inVid->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
 
     ComPtr<IMFAttributes> encParams;
-    MFCreateAttributes(&encParams, 4);
+    MFCreateAttributes(&encParams, 6);
     if (encParams) {
-        encParams->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality);
-        encParams->SetUINT32(CODECAPI_AVEncCommonQuality, 75);
+        const uint32_t meanBps = m_cfg.bitrateMbps * 1000000u;
+        const uint32_t maxBps  = (m_cfg.bitrateMbps * 3u / 2u) * 1000000u;
+        encParams->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_UnconstrainedVBR);
+        encParams->SetUINT32(CODECAPI_AVEncCommonMeanBitRate, meanBps);
+        encParams->SetUINT32(CODECAPI_AVEncCommonMaxBitRate, maxBps);
         encParams->SetUINT32(CODECAPI_AVEncMPVGOPSize, m_cfg.fps * 2);
+        encParams->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
     }
 
     hr = m_sinkWriter->SetInputMediaType(m_videoStreamIdx, inVid.Get(), encParams.Get());
@@ -248,6 +252,9 @@ bool MediaFoundationEncoder::InitMkvHardwareMft(VideoCodec codec) {
     m_mftIsAsync = false;
     m_mftNeedInputTokens = 0;
     m_mftDrainComplete = false;
+    m_mftInputPtsQueue.clear();
+    m_mftOutputCount = 0;
+    m_lastMkvVideoTsMs = -1;
 
     const GUID subtype = (codec == VideoCodec::HEVC) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
     MFT_REGISTER_TYPE_INFO outInfo{ MFMediaType_Video, subtype };
@@ -358,6 +365,10 @@ bool MediaFoundationEncoder::InitMkvHardwareMft(VideoCodec codec) {
         v.vt = VT_UI4;
         v.ulVal = m_cfg.fps * 2;
         codecApi->SetValue(&CODECAPI_AVEncMPVGOPSize, &v);
+        v.ulVal = 0;
+        codecApi->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &v);
+        v.ulVal = m_cfg.bitrateMbps * 1000000u;
+        codecApi->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &v);
         v.vt = VT_BOOL;
         v.boolVal = VARIANT_TRUE;
         codecApi->SetValue(&CODECAPI_AVLowLatencyMode, &v);
@@ -407,6 +418,8 @@ bool MediaFoundationEncoder::SubmitGpuNv12Frame(const ConvertedNv12Frame& nv12,
     ID3D11Texture2D* poolSurf = m_nv12Pool[m_poolIdx].Get();
     m_poolIdx = (m_poolIdx + 1) % m_nv12Pool.size();
     m_d3d11Ctx->CopyResource(poolSurf, sharedNv12Tex);
+    // Flush D3D11 queue immediately so CopyResource executes before ColorConverter recycles the slot
+    m_d3d11Ctx->Flush();
 
     ComPtr<IMFMediaBuffer> dxgiBuf;
     HRESULT hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), poolSurf, 0, FALSE, &dxgiBuf);
@@ -465,6 +478,9 @@ void MediaFoundationEncoder::PumpAsyncMftEvents() {
 bool MediaFoundationEncoder::SubmitVideoSampleToMft(IMFSample* sample) {
     if (!m_videoMft || !sample) return false;
 
+    LONGLONG inputPtsHns = 0;
+    sample->GetSampleTime(&inputPtsHns);
+
     if (m_mftIsAsync && m_mftEventGen) {
         // Strict Async MFT protocol: wait briefly (non-blocking) for METransformNeedInput,
         // servicing any METransformHaveOutput events immediately along the way.
@@ -478,6 +494,9 @@ bool MediaFoundationEncoder::SubmitVideoSampleToMft(IMFSample* sample) {
         }
         --m_mftNeedInputTokens;
         HRESULT hr = m_videoMft->ProcessInput(0, sample, 0);
+        if (SUCCEEDED(hr)) {
+            m_mftInputPtsQueue.push_back(inputPtsHns);
+        }
         PumpAsyncMftEvents();
         return SUCCEEDED(hr);
     } else {
@@ -485,6 +504,9 @@ bool MediaFoundationEncoder::SubmitVideoSampleToMft(IMFSample* sample) {
         if (hr == MF_E_NOTACCEPTING) {
             DrainMftOutputs(false);
             hr = m_videoMft->ProcessInput(0, sample, 0);
+        }
+        if (SUCCEEDED(hr)) {
+            m_mftInputPtsQueue.push_back(inputPtsHns);
         }
         DrainMftOutputs(false);
         return SUCCEEDED(hr);
@@ -533,7 +555,26 @@ bool MediaFoundationEncoder::PullOneMftOutput() {
     }
 
     LONGLONG sampleTime = 0;
-    produced->GetSampleTime(&sampleTime);
+    const HRESULT tsHr = produced->GetSampleTime(&sampleTime);
+    int64_t queuedPtsHns = -1;
+    if (!m_mftInputPtsQueue.empty()) {
+        queuedPtsHns = m_mftInputPtsQueue.front();
+        m_mftInputPtsQueue.pop_front();
+    }
+    // Many hardware Async MFTs omit or zero output sampleTime; fall back to our authoritative CFR input PTS FIFO.
+    if (FAILED(tsHr) || (m_mftOutputCount > 0 && sampleTime == 0 && queuedPtsHns > 0)) {
+        if (queuedPtsHns >= 0) {
+            sampleTime = queuedPtsHns;
+        }
+    }
+    int64_t tsMs = sampleTime / 10000LL;
+    if (tsMs < 0) tsMs = 0;
+    if (m_lastMkvVideoTsMs >= 0 && tsMs <= m_lastMkvVideoTsMs) {
+        tsMs = m_lastMkvVideoTsMs + std::max<int64_t>(1, 1000 / std::max<uint32_t>(15, m_cfg.fps));
+    }
+    m_lastMkvVideoTsMs = tsMs;
+    ++m_mftOutputCount;
+
     UINT32 cleanPoint = 0;
     produced->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint);
 
@@ -542,7 +583,7 @@ bool MediaFoundationEncoder::PullOneMftOutput() {
         BYTE* ptr = nullptr;
         DWORD len = 0;
         if (SUCCEEDED(flatBuf->Lock(&ptr, nullptr, &len)) && ptr && len > 0) {
-            m_mkvMuxer.WriteVideoAnnexB(ptr, len, sampleTime / 10000LL, cleanPoint != 0);
+            m_mkvMuxer.WriteVideoAnnexB(ptr, len, tsMs, cleanPoint != 0);
             m_bytesEstimate.store(m_mkvMuxer.BytesWritten(), std::memory_order_relaxed);
             flatBuf->Unlock();
         }

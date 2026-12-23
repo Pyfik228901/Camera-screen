@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -57,7 +58,7 @@ private:
     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> m_dxgiMgr;
     UINT m_dxgiResetToken = 0;
 
-    static constexpr size_t kPoolSize = 4;
+    static constexpr size_t kPoolSize = 6;
     std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> m_nv12Pool;
     size_t m_poolIdx = 0;
 
@@ -71,6 +72,9 @@ private:
     int  m_mftNeedInputTokens = 0;
     bool m_mftDrainComplete = false;
     bool m_mftProvidesSamples = false;
+    std::deque<int64_t> m_mftInputPtsQueue;
+    uint64_t m_mftOutputCount = 0;
+    int64_t  m_lastMkvVideoTsMs = -1;
     MkvMuxer m_mkvMuxer;
 
     std::mutex m_writeMutex;

@@ -31,6 +31,7 @@ private:
     uint16_t m_channels = 2;
     int      m_bitrateKbps = 192;
     uint64_t m_approxBytes = 0;
+    int64_t  m_lastPtsHns = -1;
 };
 
 } // namespace camscreen

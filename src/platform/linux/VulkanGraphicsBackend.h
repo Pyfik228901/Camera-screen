@@ -192,10 +192,11 @@ private:
     VkImageView          m_bgView = VK_NULL_HANDLE;
     VkDescriptorSet      m_bgDesc = VK_NULL_HANDLE;
 
-    // Double-buffered preview ring (DMA-BUF or staged host BGRA)
+    // Triple-buffered preview ring (DMA-BUF or staged host BGRA) prevents destroying in-flight ImGui textures
+    static constexpr int kPreviewSlots = 3;
     mutable std::mutex m_previewMutex;
     std::mutex         m_queueMutex;
-    LinuxVulkanFrame   m_previewSlots[2]{};
+    LinuxVulkanFrame   m_previewSlots[kPreviewSlots]{};
     int                m_activePreviewSlot = -1;
     uint64_t           m_previewSeq = 0;
     VkBuffer           m_uploadStageBuf = VK_NULL_HANDLE;

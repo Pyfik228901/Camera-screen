@@ -155,13 +155,14 @@ bool WinGraphicsBackend::ConvertFrameToNv12(const CapturedFrameView& srcFrame,
                                             ConvertedNv12Frame& outNv12) {
     auto* srcTex    = static_cast<ID3D12Resource*>(srcFrame.gpuResource);
     auto* waitFence = static_cast<ID3D12Fence*>(srcFrame.syncFence);
+    ID3D11Texture2D* sharedNv12 = nullptr;
     uint64_t signalVal = 0;
     if (!m_converter.Convert(srcTex, D3D12_RESOURCE_STATE_COMMON, crop,
-                             waitFence, srcFrame.syncFenceValue, signalVal)) {
+                             waitFence, srcFrame.syncFenceValue, sharedNv12, signalVal)) {
         return false;
     }
 
-    outNv12.nativeSurface  = m_converter.GetSharedD3D11Nv12Texture();
+    outNv12.nativeSurface  = sharedNv12;
     outNv12.syncFence      = m_converter.GetSharedD3D11Fence();
     outNv12.syncFenceValue = signalVal;
     outNv12.width          = m_converter.OutputWidth();

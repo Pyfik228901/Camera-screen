@@ -9,15 +9,20 @@
 #include "platform/windows/WinScreenCapture.h"
 
 #include <mfapi.h>
+#include <mmsystem.h>
 #include <roapi.h>
 
 namespace camscreen {
 
 namespace {
 bool g_roInitialized = false;
+bool g_timerPeriodSet = false;
 }
 
 bool PlatformRuntimeInit() {
+    if (timeBeginPeriod(1) == TIMERR_NOERROR) {
+        g_timerPeriodSet = true;
+    }
     HRESULT roHr = RoInitialize(RO_INIT_SINGLETHREADED);
     if (SUCCEEDED(roHr)) {
         g_roInitialized = true;
@@ -33,6 +38,10 @@ void PlatformRuntimeShutdown() {
     if (g_roInitialized) {
         RoUninitialize();
         g_roInitialized = false;
+    }
+    if (g_timerPeriodSet) {
+        timeEndPeriod(1);
+        g_timerPeriodSet = false;
     }
 }
 

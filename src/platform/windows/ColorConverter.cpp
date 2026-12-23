@@ -94,17 +94,22 @@ bool ColorConverter::Initialize(D3D12Context* d3d12, ID3D11Device* d3d11Device,
     HRESULT hr = dev->CreateCommandQueue(&qDesc, IID_PPV_ARGS(&m_computeQueue));
     if (FAILED(hr)) return false;
 
-    hr = dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_cmdAlloc));
-    if (FAILED(hr)) return false;
+    for (uint32_t s = 0; s < kSlots; ++s) {
+        hr = dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_cmdAlloc[s]));
+        if (FAILED(hr)) return false;
+        m_slotFenceVal[s] = 0;
+    }
+    m_activeSlot = 0;
 
-    hr = dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_cmdAlloc.Get(), nullptr, IID_PPV_ARGS(&m_cmdList));
+    hr = dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_cmdAlloc[0].Get(), nullptr, IID_PPV_ARGS(&m_cmdList));
     if (FAILED(hr)) return false;
     m_cmdList->Close();
 
-    // Dedicated shader-visible descriptor heap for compute (slot 0: SrcBGRA SRV, slot 1: OutY UAV, slot 2: OutUV UAV)
+    // Dedicated shader-visible descriptor heap for double-buffered compute:
+    // Slot s uses descriptors [s*4 + 0: SrcBGRA SRV, s*4 + 1: OutY UAV, s*4 + 2: OutUV UAV]
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 4;
+    hd.NumDescriptors = kSlots * 4;
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&m_computeHeap));
     if (FAILED(hr)) return false;
@@ -138,8 +143,8 @@ bool ColorConverter::Initialize(D3D12Context* d3d12, ID3D11Device* d3d11Device,
         return false;
     }
 
-    CSLOG_INFO("D3D12 Compute BGRA->NV12 pipeline ready (%ux%u, shared NV12=%s)",
-              m_dstWidth, m_dstHeight, m_d3d11Nv12Tex ? "YES" : "NO");
+    CSLOG_INFO("D3D12 Compute BGRA->NV12 pipeline ready (%ux%u, shared NV12=%s x%u)",
+              m_dstWidth, m_dstHeight, m_d3d11Nv12Tex[0] ? "YES" : "NO", kSlots);
     return true;
 }
 
@@ -270,68 +275,72 @@ bool ColorConverter::AllocateTextures(ID3D12Device* d3d12Dev, ID3D11Device* d3d1
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_uvPlaneTex));
     if (FAILED(hr)) return false;
 
-    // Populate UAV descriptors in compute heap (slot 1 = OutY, slot 2 = OutUV)
+    // Populate UAV descriptors in compute heap for each double-buffered slot
     D3D12_CPU_DESCRIPTOR_HANDLE cpuStart = m_computeHeap->GetCPUDescriptorHandleForHeapStart();
 
     D3D12_UNORDERED_ACCESS_VIEW_DESC uavY{};
     uavY.Format = DXGI_FORMAT_R8_UNORM;
     uavY.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-    D3D12_CPU_DESCRIPTOR_HANDLE hY = cpuStart;
-    hY.ptr += static_cast<SIZE_T>(1) * m_descSize;
-    d3d12Dev->CreateUnorderedAccessView(m_yPlaneTex.Get(), nullptr, &uavY, hY);
 
     D3D12_UNORDERED_ACCESS_VIEW_DESC uavUV{};
     uavUV.Format = DXGI_FORMAT_R8G8_UNORM;
     uavUV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-    D3D12_CPU_DESCRIPTOR_HANDLE hUV = cpuStart;
-    hUV.ptr += static_cast<SIZE_T>(2) * m_descSize;
-    d3d12Dev->CreateUnorderedAccessView(m_uvPlaneTex.Get(), nullptr, &uavUV, hUV);
 
-    // 3. Create Shared NV12 Texture on D3D11 (NT Shared Handle) and open in D3D12 for Zero-Copy encode
-    D3D11_TEXTURE2D_DESC nv12Desc{};
-    nv12Desc.Width = m_dstWidth;
-    nv12Desc.Height = m_dstHeight;
-    nv12Desc.MipLevels = 1;
-    nv12Desc.ArraySize = 1;
-    nv12Desc.Format = DXGI_FORMAT_NV12;
-    nv12Desc.SampleDesc.Count = 1;
-    nv12Desc.Usage = D3D11_USAGE_DEFAULT;
-    nv12Desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-    nv12Desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+    for (uint32_t s = 0; s < kSlots; ++s) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hY = cpuStart;
+        hY.ptr += static_cast<SIZE_T>(s * 4 + 1) * m_descSize;
+        d3d12Dev->CreateUnorderedAccessView(m_yPlaneTex.Get(), nullptr, &uavY, hY);
 
-    hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex);
-    if (FAILED(hr)) {
-        // Some drivers reject BIND_RENDER_TARGET on shared NV12; retry with SHADER_RESOURCE only
-        nv12Desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex);
-    }
-    if (FAILED(hr)) {
-        // Retry with minimal bind flags (still valid for CopyTextureRegion + MF hardware MFT)
-        nv12Desc.BindFlags = 0;
-        hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex);
-    }
-    if (FAILED(hr)) {
-        CSLOG_ERROR("ColorConverter: Failed to create shared D3D11 NV12 texture: 0x%08lX", hr);
-        return false;
+        D3D12_CPU_DESCRIPTOR_HANDLE hUV = cpuStart;
+        hUV.ptr += static_cast<SIZE_T>(s * 4 + 2) * m_descSize;
+        d3d12Dev->CreateUnorderedAccessView(m_uvPlaneTex.Get(), nullptr, &uavUV, hUV);
     }
 
-    ComPtr<IDXGIResource1> dxgiRes;
-    hr = m_d3d11Nv12Tex.As(&dxgiRes);
-    if (FAILED(hr)) return false;
+    // 3. Create double-buffered Shared NV12 Textures on D3D11 (NT Shared Handle) and open in D3D12
+    for (uint32_t s = 0; s < kSlots; ++s) {
+        D3D11_TEXTURE2D_DESC nv12Desc{};
+        nv12Desc.Width = m_dstWidth;
+        nv12Desc.Height = m_dstHeight;
+        nv12Desc.MipLevels = 1;
+        nv12Desc.ArraySize = 1;
+        nv12Desc.Format = DXGI_FORMAT_NV12;
+        nv12Desc.SampleDesc.Count = 1;
+        nv12Desc.Usage = D3D11_USAGE_DEFAULT;
+        nv12Desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        nv12Desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
 
-    HANDLE sharedTexHandle = nullptr;
-    hr = dxgiRes->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-                                     nullptr, &sharedTexHandle);
-    if (FAILED(hr) || !sharedTexHandle) {
-        CSLOG_ERROR("ColorConverter: CreateSharedHandle for NV12 failed: 0x%08lX", hr);
-        return false;
-    }
+        hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex[s]);
+        if (FAILED(hr)) {
+            nv12Desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex[s]);
+        }
+        if (FAILED(hr)) {
+            nv12Desc.BindFlags = 0;
+            hr = d3d11Dev->CreateTexture2D(&nv12Desc, nullptr, &m_d3d11Nv12Tex[s]);
+        }
+        if (FAILED(hr)) {
+            CSLOG_ERROR("ColorConverter: Failed to create shared D3D11 NV12 texture[%u]: 0x%08lX", s, hr);
+            return false;
+        }
 
-    hr = d3d12Dev->OpenSharedHandle(sharedTexHandle, IID_PPV_ARGS(&m_d3d12Nv12Tex));
-    CloseHandle(sharedTexHandle);
-    if (FAILED(hr)) {
-        CSLOG_ERROR("ColorConverter: D3D12 OpenSharedHandle for NV12 failed: 0x%08lX", hr);
-        return false;
+        ComPtr<IDXGIResource1> dxgiRes;
+        hr = m_d3d11Nv12Tex[s].As(&dxgiRes);
+        if (FAILED(hr)) return false;
+
+        HANDLE sharedTexHandle = nullptr;
+        hr = dxgiRes->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+                                         nullptr, &sharedTexHandle);
+        if (FAILED(hr) || !sharedTexHandle) {
+            CSLOG_ERROR("ColorConverter: CreateSharedHandle for NV12[%u] failed: 0x%08lX", s, hr);
+            return false;
+        }
+
+        hr = d3d12Dev->OpenSharedHandle(sharedTexHandle, IID_PPV_ARGS(&m_d3d12Nv12Tex[s]));
+        CloseHandle(sharedTexHandle);
+        if (FAILED(hr)) {
+            CSLOG_ERROR("ColorConverter: D3D12 OpenSharedHandle for NV12[%u] failed: 0x%08lX", s, hr);
+            return false;
+        }
     }
 
     return true;
@@ -341,8 +350,12 @@ void ColorConverter::Shutdown() {
     if (m_d3d12 && m_d3d12->Device() && m_d3d12Fence && m_fenceVal > 1) {
         WaitGpuComplete(m_fenceVal - 1);
     }
-    m_d3d12Nv12Tex.Reset();
-    m_d3d11Nv12Tex.Reset();
+    for (uint32_t s = 0; s < kSlots; ++s) {
+        m_d3d12Nv12Tex[s].Reset();
+        m_d3d11Nv12Tex[s].Reset();
+        m_cmdAlloc[s].Reset();
+        m_slotFenceVal[s] = 0;
+    }
     m_uvPlaneTex.Reset();
     m_yPlaneTex.Reset();
     m_d3d11Fence.Reset();
@@ -353,7 +366,6 @@ void ColorConverter::Shutdown() {
     }
     m_computeHeap.Reset();
     m_cmdList.Reset();
-    m_cmdAlloc.Reset();
     m_pso.Reset();
     m_rootSig.Reset();
     m_computeQueue.Reset();
@@ -376,28 +388,33 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
                              const CropUvRect& crop,
                              ID3D12Fence* waitFence,
                              uint64_t waitFenceValue,
+                             ID3D11Texture2D*& outD3D11Nv12,
                              uint64_t& outSignalValue) {
-    if (!m_d3d12 || !m_d3d12->Device() || !m_computeQueue || !srcBgraTexture || !m_d3d12Nv12Tex) {
+    const uint32_t slot = (m_activeSlot + 1) % kSlots;
+    if (!m_d3d12 || !m_d3d12->Device() || !m_computeQueue || !srcBgraTexture ||
+        !m_d3d12Nv12Tex[slot] || !m_cmdAlloc[slot]) {
         return false;
     }
 
-    // Ensure previous compute submission has finished before resetting allocator
-    if (m_fenceVal > 1) {
-        WaitGpuComplete(m_fenceVal - 1);
+    // Wait only for this slot's previous submission (2 frames ago -> normally already complete, 0 ms stall)
+    if (m_slotFenceVal[slot] > 0) {
+        WaitGpuComplete(m_slotFenceVal[slot]);
     }
+    m_activeSlot = slot;
 
-    if (FAILED(m_cmdAlloc->Reset())) return false;
-    if (FAILED(m_cmdList->Reset(m_cmdAlloc.Get(), m_pso.Get()))) return false;
+    if (FAILED(m_cmdAlloc[slot]->Reset())) return false;
+    if (FAILED(m_cmdList->Reset(m_cmdAlloc[slot].Get(), m_pso.Get()))) return false;
 
-    // Bind source BGRA SRV into slot 0 of compute heap
+    // Bind source BGRA SRV into slot's descriptor base
     D3D12_RESOURCE_DESC srcDesc = srcBgraTexture->GetDesc();
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srvDesc.Format = srcDesc.Format;
     srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srvDesc.Texture2D.MipLevels = 1;
-    m_d3d12->Device()->CreateShaderResourceView(
-        srcBgraTexture, &srvDesc, m_computeHeap->GetCPUDescriptorHandleForHeapStart());
+    D3D12_CPU_DESCRIPTOR_HANDLE srvCpu = m_computeHeap->GetCPUDescriptorHandleForHeapStart();
+    srvCpu.ptr += static_cast<SIZE_T>(slot * 4) * m_descSize;
+    m_d3d12->Device()->CreateShaderResourceView(srcBgraTexture, &srvDesc, srvCpu);
 
     // Transition source if needed
     bool transitionSrc = (srcCurrentState != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE &&
@@ -426,9 +443,10 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
     rc.dstHeight = m_dstHeight;
     m_cmdList->SetComputeRoot32BitConstants(0, sizeof(rc) / 4, &rc, 0);
 
-    D3D12_GPU_DESCRIPTOR_HANDLE gpuStart = m_computeHeap->GetGPUDescriptorHandleForHeapStart();
-    m_cmdList->SetComputeRootDescriptorTable(1, gpuStart);
-    D3D12_GPU_DESCRIPTOR_HANDLE gpuUav = gpuStart;
+    D3D12_GPU_DESCRIPTOR_HANDLE gpuSrv = m_computeHeap->GetGPUDescriptorHandleForHeapStart();
+    gpuSrv.ptr += static_cast<UINT64>(slot * 4) * m_descSize;
+    m_cmdList->SetComputeRootDescriptorTable(1, gpuSrv);
+    D3D12_GPU_DESCRIPTOR_HANDLE gpuUav = gpuSrv;
     gpuUav.ptr += static_cast<UINT64>(1) * m_descSize;
     m_cmdList->SetComputeRootDescriptorTable(2, gpuUav);
 
@@ -437,6 +455,7 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
     m_cmdList->Dispatch(groupsX, groupsY, 1);
 
     // Transition Y & UV UAVs -> COPY_SOURCE, Shared NV12 -> COPY_DEST
+    ID3D12Resource* dstNv12 = m_d3d12Nv12Tex[slot].Get();
     D3D12_RESOURCE_BARRIER preCopy[3]{};
     preCopy[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     preCopy[0].Transition.pResource = m_yPlaneTex.Get();
@@ -451,7 +470,7 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
     preCopy[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
     preCopy[2].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    preCopy[2].Transition.pResource = m_d3d12Nv12Tex.Get();
+    preCopy[2].Transition.pResource = dstNv12;
     preCopy[2].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     preCopy[2].Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
     preCopy[2].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -459,7 +478,7 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
 
     // Copy Plane 0 (Y: subresource 0)
     D3D12_TEXTURE_COPY_LOCATION dstY{}, srcY{};
-    dstY.pResource = m_d3d12Nv12Tex.Get();
+    dstY.pResource = dstNv12;
     dstY.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dstY.SubresourceIndex = 0;
     srcY.pResource = m_yPlaneTex.Get();
@@ -469,7 +488,7 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
 
     // Copy Plane 1 (UV: subresource 1)
     D3D12_TEXTURE_COPY_LOCATION dstUV{}, srcUV{};
-    dstUV.pResource = m_d3d12Nv12Tex.Get();
+    dstUV.pResource = dstNv12;
     dstUV.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dstUV.SubresourceIndex = 1;
     srcUV.pResource = m_uvPlaneTex.Get();
@@ -508,7 +527,9 @@ bool ColorConverter::Convert(ID3D12Resource* srcBgraTexture,
     queue->ExecuteCommandLists(1, lists);
 
     outSignalValue = m_fenceVal++;
+    m_slotFenceVal[slot] = outSignalValue;
     queue->Signal(m_d3d12Fence.Get(), outSignalValue);
+    outD3D11Nv12 = m_d3d11Nv12Tex[slot].Get();
     return true;
 }
 

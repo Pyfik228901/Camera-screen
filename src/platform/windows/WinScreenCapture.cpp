@@ -304,14 +304,14 @@ void WinScreenCapture::CaptureLoop() {
 
             ComPtr<ID3D11Texture2D> srcTex;
             uint32_t w = 0, h = 0;
-            if (!m_wgc.TryAcquireFrame(33, srcTex, w, h) || !srcTex) continue;
+            if (!m_wgc.TryAcquireFrame(16, srcTex, w, h) || !srcTex) continue;
             if (w < 16 || h < 16) continue;
             if (!EnsureSharedRing(w, h)) continue;
 
             int writeSlot = 0;
             {
                 std::lock_guard<std::mutex> lock(m_slotMutex);
-                writeSlot = (m_latestSlot < 0) ? 0 : (m_latestSlot ^ 1);
+                writeSlot = (m_latestSlot < 0) ? 0 : ((m_latestSlot + 1) % kRingSize);
             }
 
             D3D11_TEXTURE2D_DESC srcDesc{};
@@ -352,11 +352,11 @@ void WinScreenCapture::CaptureLoop() {
             int writeSlot = 0;
             {
                 std::lock_guard<std::mutex> lock(m_slotMutex);
-                writeSlot = (m_latestSlot < 0) ? 0 : (m_latestSlot ^ 1);
+                writeSlot = (m_latestSlot < 0) ? 0 : ((m_latestSlot + 1) % kRingSize);
             }
 
             bool accessLost = false;
-            if (!m_dupl.AcquireFrame(m_ring[writeSlot].d3d11Tex.Get(), 33, accessLost)) {
+            if (!m_dupl.AcquireFrame(m_ring[writeSlot].d3d11Tex.Get(), 16, accessLost)) {
                 if (accessLost) m_dupl.Shutdown();
                 continue;
             }
@@ -411,20 +411,29 @@ bool WinScreenCapture::GetLatestFrame(CapturedFrameView& outFrame) const {
 }
 
 bool WinScreenCapture::WithLatestFrame(const std::function<void(const CapturedFrameView&)>& fn) const {
-    std::lock_guard<std::mutex> lock(m_slotMutex);
-    if (m_latestSlot < 0 || m_latestSlot >= kRingSize) return false;
-    const SharedSlot& s = m_ring[m_latestSlot];
-    if (!s.d3d12Tex || !s.srv.IsValid()) return false;
-
+    ComPtr<ID3D12Resource> texRef;
+    ComPtr<ID3D12Fence>    fenceRef;
     CapturedFrameView f{};
-    f.gpuResource    = s.d3d12Tex.Get();
-    f.imguiTextureId = static_cast<uint64_t>(s.srv.gpu.ptr);
-    f.syncFence      = m_d3d12Fence.Get();
-    f.syncFenceValue = s.fenceValue;
-    f.width          = m_ringWidth;
-    f.height         = m_ringHeight;
-    f.captureTimeNs  = s.captureTimeNs;
-    f.frameSeq       = s.frameSeq;
+    {
+        std::lock_guard<std::mutex> lock(m_slotMutex);
+        if (m_latestSlot < 0 || m_latestSlot >= kRingSize) return false;
+        const SharedSlot& s = m_ring[m_latestSlot];
+        if (!s.d3d12Tex || !s.srv.IsValid()) return false;
+
+        texRef   = s.d3d12Tex;
+        fenceRef = m_d3d12Fence;
+
+        f.gpuResource    = texRef.Get();
+        f.imguiTextureId = static_cast<uint64_t>(s.srv.gpu.ptr);
+        f.syncFence      = fenceRef.Get();
+        f.syncFenceValue = s.fenceValue;
+        f.width          = m_ringWidth;
+        f.height         = m_ringHeight;
+        f.captureTimeNs  = s.captureTimeNs;
+        f.frameSeq       = s.frameSeq;
+    }
+    // Invoke callback outside m_slotMutex so CaptureLoop is never blocked by GPU conversion;
+    // texRef & fenceRef keep COM objects alive even if the ring resizes concurrently.
     fn(f);
     return true;
 }

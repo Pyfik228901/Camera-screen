@@ -76,7 +76,7 @@ private:
         int64_t  captureTimeNs = 0;
         uint64_t frameSeq = 0;
     };
-    static constexpr int kRingSize = 2;
+    static constexpr int kRingSize = 3;
     SharedSlot m_ring[kRingSize]{};
     uint32_t m_ringWidth = 0;
     uint32_t m_ringHeight = 0;

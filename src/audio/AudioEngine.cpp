@@ -291,8 +291,12 @@ void AudioEngine::MixerLoop() {
                 // Keep exact sample-accurate monotonic PTS; only resync on large pause/resume jump (>250ms)
                 if (!wasActiveAudio) {
                     fadeGain = 0.0f;
-                    if (clockHns > nextAudioPtsHns + 2500000LL) {
+                    const int64_t exactPts = (recordedFrames * 10000000LL) / kSampleRate;
+                    if (clockHns > exactPts + 2500000LL) {
                         nextAudioPtsHns = clockHns;
+                        recordedFrames = (nextAudioPtsHns * kSampleRate) / 10000000LL;
+                    } else {
+                        nextAudioPtsHns = exactPts;
                     }
                     wasActiveAudio = true;
                 } else {
@@ -377,7 +381,9 @@ void AudioEngine::MixerLoop() {
         auto now = std::chrono::steady_clock::now();
         if (nextTick > now) {
             std::this_thread::sleep_until(nextTick);
-        } else {
+        } else if (now - nextTick > std::chrono::milliseconds(80)) {
+            // Only reset schedule after a severe stall (>80 ms); otherwise catch up smoothly
+            // so MixerLoop stays locked to exact 100 blocks/sec (48,000 samples/sec).
             nextTick = now;
         }
     }

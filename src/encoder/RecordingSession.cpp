@@ -360,18 +360,26 @@ RecordingStats RecordingSession::GetStats() const {
 }
 
 void RecordingSession::VideoAudioLoop(AppConfig cfg) {
-    const int64_t frameDurHns = 10000000LL / std::max(15, cfg.targetFps);
-    const auto frameInterval = std::chrono::microseconds(1000000 / std::max(15, cfg.targetFps));
+    const int64_t targetFps = std::clamp<int64_t>(cfg.targetFps, 15, 120);
     const bool multitrack = (cfg.activeMode == AppMode::DiscordCall) && cfg.discordMultitrack;
 
-    auto nextFrameDue = std::chrono::steady_clock::now();
+    // Exact CFR frame index locked to MasterClock (100ns units):
+    // frame i has PTS = (i * 10,000,000) / targetFps, duration = PTS(i+1) - PTS(i).
+    // Guarantees exact 1.000x playback speed and locked A/V sync in every player (MP4 & MKV)
+    // with zero cumulative rounding drift and zero speed-up even if capture temporarily lags.
+    auto framePtsHns = [targetFps](uint64_t idx) -> int64_t {
+        return static_cast<int64_t>((idx * 10000000ULL) / static_cast<uint64_t>(targetFps));
+    };
+
+    uint64_t nextFrameIdx = 0;
+    uint64_t lastConvertedFrameSeq = 0;
+    ConvertedNv12Frame lastValidNv12{};
+    bool hasLastValidNv12 = false;
+
     auto statsWindowStart = std::chrono::steady_clock::now();
     uint64_t statsFrames = 0;
     uint64_t statsPrevBytes = 0;
-    int64_t lastSubmittedPtsHns = -1;
-
-    ConvertedNv12Frame lastValidNv12{};
-    bool hasLastValidNv12 = false;
+    bool wasPaused = false;
 
     while (!m_stopRequested.load(std::memory_order_acquire)) {
         // Bounded audio drain per tick prevents queue build-up from starving video cadence
@@ -391,51 +399,89 @@ void RecordingSession::VideoAudioLoop(AppConfig cfg) {
             }
         }
 
+        const bool paused = m_clock.IsPaused();
         auto now = std::chrono::steady_clock::now();
-        if (!m_clock.IsPaused() && now >= nextFrameDue && m_gfx && m_capture && m_videoEncoder) {
-            ConvertedNv12Frame nv12{};
-            bool converted = false;
 
-            // Scoped lock guarantees capture ring cannot be freed/resized mid-conversion
+        if (paused) {
+            wasPaused = true;
+            statsWindowStart = now;
+            statsFrames = 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        if (wasPaused) {
+            wasPaused = false;
+            statsWindowStart = now;
+            statsFrames = 0;
+        }
+
+        int64_t clockHns = m_clock.CurrentRecordingHns();
+        int64_t nextDueHns = framePtsHns(nextFrameIdx);
+
+        if (clockHns >= nextDueHns && m_gfx && m_capture && m_videoEncoder) {
+            // Convert GPU frame at most ONCE per wakeup (and skip GPU compute completely if
+            // the captured frame sequence hasn't changed — e.g. static desktop or CFR catch-up!)
+            bool needFreshConvert = !hasLastValidNv12;
+            uint64_t capturedSeq = 0;
+            bool hasSourceFrame = false;
+
             m_capture->WithLatestFrame([&](const CapturedFrameView& frame) {
                 if (!frame.gpuResource || frame.width == 0 || frame.height == 0) return;
+                hasSourceFrame = true;
+                capturedSeq = frame.frameSeq;
+                if (!needFreshConvert && capturedSeq != 0 && capturedSeq == lastConvertedFrameSeq) {
+                    return; // Desktop/window unchanged — reuse last NV12 surface at zero GPU cost
+                }
                 uint32_t outW = 0, outH = 0;
                 CropUvRect crop{};
                 ComputeOutputResolution(cfg, frame.width, frame.height, outW, outH, crop);
+                ConvertedNv12Frame nv12{};
                 if (m_gfx->ConvertFrameToNv12(frame, crop, nv12)) {
-                    converted = true;
+                    lastValidNv12 = nv12;
+                    hasLastValidNv12 = true;
+                    lastConvertedFrameSeq = capturedSeq;
                 }
             });
+            (void)hasSourceFrame;
 
-            if (converted) {
-                lastValidNv12 = nv12;
-                hasLastValidNv12 = true;
-            } else if (hasLastValidNv12) {
-                // Window minimized or closed mid-recording: cleanly hold last frame to keep A/V sync locked
-                nv12 = lastValidNv12;
-                converted = true;
-            }
-
-            if (converted) {
-                int64_t ptsHns = m_clock.CurrentRecordingHns();
-                if (ptsHns <= lastSubmittedPtsHns) {
-                    ptsHns = lastSubmittedPtsHns + frameDurHns;
+            if (hasLastValidNv12) {
+                // Emit exact CFR frame(s) up to current MasterClock (up to 4 catch-up duplicates per wake
+                // so temporary OS/GPU hiccups never cause fast-forward playback or audio desync).
+                constexpr int kMaxCatchupPerTick = 4;
+                int emitted = 0;
+                while (emitted < kMaxCatchupPerTick && clockHns >= framePtsHns(nextFrameIdx)) {
+                    const int64_t ptsHns = framePtsHns(nextFrameIdx);
+                    const int64_t durHns = framePtsHns(nextFrameIdx + 1) - ptsHns;
+                    if (m_videoEncoder->SubmitGpuNv12Frame(lastValidNv12, ptsHns, durHns)) {
+                        ++nextFrameIdx;
+                        m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
+                        ++statsFrames;
+                    } else {
+                        // Encoder temporarily busy; count drop and advance slot if severely behind
+                        m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    ++emitted;
+                    // Refresh clock only if we caught up more than 1 slot
+                    if (emitted < kMaxCatchupPerTick) {
+                        clockHns = m_clock.CurrentRecordingHns();
+                    }
                 }
-                if (m_videoEncoder->SubmitGpuNv12Frame(nv12, ptsHns, frameDurHns)) {
-                    lastSubmittedPtsHns = ptsHns;
-                    m_encodedFrames.fetch_add(1, std::memory_order_relaxed);
-                    ++statsFrames;
-                } else {
-                    m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
 
-            nextFrameDue += frameInterval;
-            if (nextFrameDue + frameInterval * 3 < now) {
-                nextFrameDue = now + frameInterval;
+                // If an extreme >500 ms system stall occurred, skip unrecoverable backlog to avoid burst freeze
+                const int64_t lagHns = m_clock.CurrentRecordingHns() - framePtsHns(nextFrameIdx);
+                if (lagHns > 5000000LL) {
+                    const uint64_t targetIdx = static_cast<uint64_t>(
+                        (static_cast<uint64_t>(m_clock.CurrentRecordingHns()) * static_cast<uint64_t>(targetFps)) / 10000000ULL);
+                    if (targetIdx > nextFrameIdx) {
+                        m_droppedFrames.fetch_add(targetIdx - nextFrameIdx, std::memory_order_relaxed);
+                        nextFrameIdx = targetIdx;
+                    }
+                }
             }
         }
 
+        now = std::chrono::steady_clock::now();
         double dtStats = std::chrono::duration<double>(now - statsWindowStart).count();
         if (dtStats >= 0.5 && m_videoEncoder) {
             const uint64_t curBytes = m_videoEncoder->EncodedBytesEstimate();
@@ -450,7 +496,17 @@ void RecordingSession::VideoAudioLoop(AppConfig cfg) {
             statsWindowStart = now;
         }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        // Precision wait until next frame deadline (capped at 5 ms so audio blocks drain continuously)
+        const int64_t remainHns = framePtsHns(nextFrameIdx) - m_clock.CurrentRecordingHns();
+        if (remainHns > 22000LL) { // > 2.2 ms remaining -> OS sleep leaving ~1.5 ms margin
+            const int64_t sleepUs = std::min<int64_t>((remainHns - 15000LL) / 10LL, 5000LL);
+            if (sleepUs >= 500) {
+                std::this_thread::sleep_for(std::chrono::microseconds(sleepUs));
+            }
+        } else if (remainHns > 0) {
+            // Final sub-2ms precision yield hits exact 60/120 FPS deadline without timer overshoot
+            std::this_thread::yield();
+        }
     }
 
     if (m_audio && m_videoEncoder) {

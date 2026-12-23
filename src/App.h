@@ -75,6 +75,11 @@ private:
 
     uint32_t m_pendingResizeW = 0;
     uint32_t m_pendingResizeH = 0;
+
+    int   m_lastBorderR = -1;
+    int   m_lastBorderG = -1;
+    int   m_lastBorderB = -1;
+    float m_borderUpdateAccum = 0.0f;
 };
 
 } // namespace camscreen

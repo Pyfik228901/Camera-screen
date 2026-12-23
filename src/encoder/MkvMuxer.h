@@ -67,6 +67,8 @@ private:
     bool m_headersWritten = false;
     bool m_clusterOpen = false;
     int64_t m_clusterBaseTsMs = 0;
+    int64_t m_maxTsMs = 0;
+    std::streampos m_durationValueOffset = -1;
     uint64_t m_bytesWritten = 0;
 
     // Buffer early audio packets if they arrive before the first video SPS/PPS keyframe

@@ -317,8 +317,12 @@ bool FFmpegVideoEncoder::DrainCodecPackets(AVCodecContext* ctx, AVStream* stream
         av_packet_rescale_ts(pkt, ctx->time_base, stream->time_base);
         pkt->stream_index = stream->index;
         m_bytesWritten.fetch_add(static_cast<uint64_t>(pkt->size), std::memory_order_relaxed);
-        av_interleaved_write_frame(m_fmtCtx, pkt);
+        int wret = av_interleaved_write_frame(m_fmtCtx, pkt);
         av_packet_unref(pkt);
+        if (wret < 0) {
+            av_packet_free(&pkt);
+            return false;
+        }
     }
     av_packet_free(&pkt);
     return true;
@@ -326,11 +330,11 @@ bool FFmpegVideoEncoder::DrainCodecPackets(AVCodecContext* ctx, AVStream* stream
 
 bool FFmpegVideoEncoder::SubmitGpuNv12Frame(const ConvertedNv12Frame& nv12,
                                             int64_t timestampHns,
-                                            int64_t) {
+                                            int64_t durationHns) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_open || !m_vidCodecCtx || !nv12.yPlaneData || !nv12.uvPlaneData) return false;
 
-    av_frame_make_writable(m_swNv12Frame);
+    if (av_frame_make_writable(m_swNv12Frame) < 0) return false;
     for (uint32_t y = 0; y < m_cfg.height; ++y) {
         std::memcpy(m_swNv12Frame->data[0] + y * m_swNv12Frame->linesize[0],
                     nv12.yPlaneData + y * nv12.yStride, m_cfg.width);
@@ -352,6 +356,11 @@ bool FFmpegVideoEncoder::SubmitGpuNv12Frame(const ConvertedNv12Frame& nv12,
         sendFrame = m_hwFrame;
     }
     sendFrame->pts = pts;
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 30, 100)
+    sendFrame->duration = std::max<int64_t>(1, (durationHns * 9LL) / 1000LL);
+#else
+    (void)durationHns;
+#endif
 
     if (avcodec_send_frame(m_vidCodecCtx, sendFrame) < 0) return false;
     return DrainCodecPackets(m_vidCodecCtx, m_vidStream);
@@ -415,9 +424,39 @@ void FFmpegVideoEncoder::Finalize() {
             DrainCodecPackets(m_vidCodecCtx, m_vidStream);
         }
         for (int i = 0; i < m_numAudioTracks; ++i) {
-            if (m_audioTracks[i].codecCtx && m_audioTracks[i].stream) {
-                avcodec_send_frame(m_audioTracks[i].codecCtx, nullptr);
-                DrainCodecPackets(m_audioTracks[i].codecCtx, m_audioTracks[i].stream);
+            auto& tr = m_audioTracks[i];
+            if (tr.codecCtx && tr.stream) {
+                // Flush trailing partial samples (< frame_size) before EOF so end of speech isn't cut off
+                const int remain = tr.fifo ? av_audio_fifo_size(tr.fifo) : 0;
+                if (remain > 0) {
+                    const int frameSize = tr.codecCtx->frame_size > 0 ? tr.codecCtx->frame_size : remain;
+                    const bool allowSmall = (tr.codecCtx->codec &&
+                        (tr.codecCtx->codec->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE) != 0);
+                    const int nbOut = allowSmall ? remain : std::max(remain, frameSize);
+                    AVFrame* af = av_frame_alloc();
+                    if (af) {
+                        af->nb_samples  = nbOut;
+                        af->format      = tr.codecCtx->sample_fmt;
+                        af->sample_rate = tr.codecCtx->sample_rate;
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
+                        av_channel_layout_copy(&af->ch_layout, &tr.codecCtx->ch_layout);
+#else
+                        af->channel_layout = tr.codecCtx->channel_layout;
+                        af->channels       = tr.codecCtx->channels;
+#endif
+                        if (av_frame_get_buffer(af, 0) >= 0) {
+                            av_samples_set_silence(af->data, 0, nbOut, 2, tr.codecCtx->sample_fmt);
+                            av_audio_fifo_read(tr.fifo, reinterpret_cast<void**>(af->data), remain);
+                            af->pts = tr.nextPts;
+                            tr.nextPts += nbOut;
+                            avcodec_send_frame(tr.codecCtx, af);
+                            DrainCodecPackets(tr.codecCtx, tr.stream);
+                        }
+                        av_frame_free(&af);
+                    }
+                }
+                avcodec_send_frame(tr.codecCtx, nullptr);
+                DrainCodecPackets(tr.codecCtx, tr.stream);
             }
         }
         if (m_fmtCtx) {

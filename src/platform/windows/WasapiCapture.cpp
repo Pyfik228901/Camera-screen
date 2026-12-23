@@ -191,7 +191,7 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
         if (FAILED(hr)) {
             CSLOG_WARN("WASAPI Initialize failed (%s, loopback=%d): 0x%08lX",
                       m_activeDeviceName.c_str(), loopback ? 1 : 0, hr);
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
         }
 
@@ -209,14 +209,14 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
         hr = audioClient->GetService(IID_PPV_ARGS(&captureClient));
         if (FAILED(hr) || !captureClient) {
             if (sampleEvent) CloseHandle(sampleEvent);
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
         }
 
         hr = audioClient->Start();
         if (FAILED(hr)) {
             if (sampleEvent) CloseHandle(sampleEvent);
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            interruptibleSleep(500);
             continue;
         }
 
@@ -299,7 +299,7 @@ void WasapiCapture::CaptureLoop(bool loopback, std::string deviceId) {
 
         if (deviceLost && m_running.load(std::memory_order_acquire)) {
             CSLOG_WARN("WASAPI device invalidated (%s); reconnecting...", m_activeDeviceName.c_str());
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            interruptibleSleep(300);
         }
     }
 

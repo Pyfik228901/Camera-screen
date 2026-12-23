@@ -127,6 +127,8 @@ bool MkvMuxer::Open(const std::filesystem::path& path, const Config& cfg) {
     m_headersWritten = false;
     m_clusterOpen = false;
     m_clusterBaseTsMs = 0;
+    m_maxTsMs = 0;
+    m_durationValueOffset = -1;
     m_bytesWritten = 0;
     m_pendingAudio.clear();
 
@@ -162,13 +164,21 @@ void MkvMuxer::WriteHeadersWithCodecPrivate(const std::vector<uint8_t>& codecPri
     const uint8_t unknownSize[8] = {0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     out.insert(out.end(), unknownSize, unknownSize + 8);
 
-    // 3. Segment Info (0x1549A966)
+    // 3. Segment Info (0x1549A966) — reserve 8-byte Duration (0x4489) patched on Close()
+    size_t durationPatchByteOffset = 0;
     {
         std::vector<uint8_t> info;
         AppendElementUInt(info, 0x2AD7B1, 1000000); // TimestampScale = 1ms
         AppendElementString(info, 0x4D80, "Camera-Screen Muxer");
         AppendElementString(info, 0x5741, "Camera-Screen");
+        // Duration element: 2-byte ID (0x4489) + 1-byte VINT size (0x88 = 8) + 8-byte IEEE 754 float64
+        const size_t durInInfo = info.size() + 3;
+        AppendElementFloat64(info, 0x4489, 0.0);
+
+        const size_t infoStart = out.size();
         AppendMasterElement(out, 0x1549A966, info);
+        const size_t infoHeaderLen = out.size() - infoStart - info.size();
+        durationPatchByteOffset = infoStart + infoHeaderLen + durInInfo;
     }
 
     // 4. Tracks (0x1654AE6B)
@@ -221,6 +231,7 @@ void MkvMuxer::WriteHeadersWithCodecPrivate(const std::vector<uint8_t>& codecPri
     }
 
     m_file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    m_durationValueOffset = static_cast<std::streampos>(durationPatchByteOffset);
     m_bytesWritten += out.size();
     m_headersWritten = true;
 
@@ -249,10 +260,20 @@ void MkvMuxer::StartCluster(int64_t clusterTsMs) {
 void MkvMuxer::WriteSimpleBlock(uint8_t trackNum, int64_t tsMs, bool keyframe,
                                 const uint8_t* payload, size_t size) {
     if (tsMs < 0) tsMs = 0;
+    if (tsMs > m_maxTsMs) m_maxTsMs = tsMs;
+
+    // Matroska SimpleBlock stores a signed 16-bit relative timestamp (-32768..+32767 ms).
+    // Never start a new cluster with a backwards base timestamp when audio & video interleave by 16-60 ms!
     int64_t rel = tsMs - m_clusterBaseTsMs;
-    if (!m_clusterOpen || rel < 0 || rel > 25000 || (trackNum == 1 && keyframe && rel >= 1000)) {
-        StartCluster(tsMs);
-        rel = 0;
+    const bool startNew =
+        !m_clusterOpen ||
+        rel > 20000 ||
+        rel < -30000 ||
+        (trackNum == 1 && keyframe && rel >= 2000 && tsMs >= m_maxTsMs - 250);
+    if (startNew) {
+        const int64_t newBase = m_clusterOpen ? std::max(tsMs, m_clusterBaseTsMs) : tsMs;
+        StartCluster(newBase);
+        rel = tsMs - m_clusterBaseTsMs;
     }
 
     std::vector<uint8_t> blkHdr;
@@ -429,6 +450,19 @@ bool MkvMuxer::WriteAudioFloat(int trackIndex, const float* interleaved, size_t 
 void MkvMuxer::Close() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_file.is_open()) return;
+    if (m_headersWritten && m_durationValueOffset != static_cast<std::streampos>(-1)) {
+        const double frameDurMs = (m_cfg.hasVideo && m_cfg.fps > 0)
+            ? (1000.0 / static_cast<double>(m_cfg.fps)) : 10.0;
+        const double totalDurationMs = static_cast<double>(m_maxTsMs) + frameDurMs;
+        uint64_t bits = 0;
+        std::memcpy(&bits, &totalDurationMs, sizeof(bits));
+        uint8_t be[8];
+        for (int i = 0; i < 8; ++i) {
+            be[i] = static_cast<uint8_t>((bits >> ((7 - i) * 8)) & 0xFFu);
+        }
+        m_file.seekp(m_durationValueOffset, std::ios::beg);
+        m_file.write(reinterpret_cast<const char*>(be), 8);
+    }
     m_file.flush();
     m_file.close();
 }

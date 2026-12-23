@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <thread>
 
@@ -264,7 +266,9 @@ bool Application::HandleDeviceLost() {
     if (!m_config.bgImagePath.empty()) {
         m_gfx->LoadBackgroundImage(Utf8ToPath(m_config.bgImagePath), m_config.bgBlurAmount);
     }
-    if (m_capture) m_capture->Initialize(m_gfx.get());
+    if (m_capture && !m_capture->Initialize(m_gfx.get())) {
+        CSLOG_ERROR("Screen capture re-initialization failed after GPU recovery.");
+    }
     RefreshCaptureTargets();
     ApplyActiveCaptureTarget();
     ShowToast("Графический бэкенд восстановлен", false);
@@ -499,6 +503,24 @@ int Application::Run(const LaunchOptions& opts) {
         Theme::UpdateRuntime(m_config, dt, m_audio.CurrentReactiveAudioLevel(), hasBg);
         const auto& P = Theme::Current();
         const float clearColor[4] = { P.BgWindow.x, P.BgWindow.y, P.BgWindow.z, 1.0f };
+
+        // Keep OS window border tinted to active/animated theme accent (throttled to <=15 Hz)
+        m_borderUpdateAccum += dt;
+        if (m_borderUpdateAccum >= 0.066f || m_lastBorderR < 0) {
+            const int br = static_cast<int>(std::clamp(P.Border.x, 0.0f, 1.0f) * 255.0f);
+            const int bg = static_cast<int>(std::clamp(P.Border.y, 0.0f, 1.0f) * 255.0f);
+            const int bb = static_cast<int>(std::clamp(P.Border.z, 0.0f, 1.0f) * 255.0f);
+            if (std::abs(br - m_lastBorderR) + std::abs(bg - m_lastBorderG) + std::abs(bb - m_lastBorderB) >= 3 ||
+                m_lastBorderR < 0) {
+                m_gfx->SetWindowBorderColor(static_cast<uint8_t>(br),
+                                            static_cast<uint8_t>(bg),
+                                            static_cast<uint8_t>(bb));
+                m_lastBorderR = br;
+                m_lastBorderG = bg;
+                m_lastBorderB = bb;
+            }
+            m_borderUpdateAccum = 0.0f;
+        }
 
         CapturedFrameView previewFrame{};
         if (m_capture && m_capture->GetLatestFrame(previewFrame)) {
@@ -749,8 +771,54 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
         }
     }
 
-    // Video capture + GPU NV12 compute + Hardware MP4 & MKV checks
+    // Video capture + GPU NV12 compute + Hardware MP4 & MKV pacing/duration checks
     if (!m_capture->SupportsInteractivePortal()) {
+        auto readMp4DurationSec = [](const std::filesystem::path& p) -> double {
+            std::ifstream f(p, std::ios::binary);
+            if (!f.is_open()) return -1.0;
+            std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            auto rd32 = [&](size_t o) -> uint32_t {
+                return (uint32_t(buf[o]) << 24) | (uint32_t(buf[o + 1]) << 16) |
+                       (uint32_t(buf[o + 2]) << 8) | uint32_t(buf[o + 3]);
+            };
+            auto rd64 = [&](size_t o) -> uint64_t {
+                return (uint64_t(rd32(o)) << 32) | uint64_t(rd32(o + 4));
+            };
+            for (size_t i = 4; i + 28 < buf.size(); ++i) {
+                if (buf[i] == 'm' && buf[i + 1] == 'v' && buf[i + 2] == 'h' && buf[i + 3] == 'd') {
+                    const uint8_t ver = buf[i + 4];
+                    if (ver == 0 && i + 24 < buf.size()) {
+                        uint32_t ts = rd32(i + 16);
+                        uint32_t dur = rd32(i + 20);
+                        if (ts > 0) return static_cast<double>(dur) / static_cast<double>(ts);
+                    } else if (ver == 1 && i + 36 < buf.size()) {
+                        uint32_t ts = rd32(i + 24);
+                        uint64_t dur = rd64(i + 28);
+                        if (ts > 0) return static_cast<double>(dur) / static_cast<double>(ts);
+                    }
+                }
+            }
+            return -1.0;
+        };
+
+        auto readMkvDurationSec = [](const std::filesystem::path& p) -> double {
+            std::ifstream f(p, std::ios::binary);
+            if (!f.is_open()) return -1.0;
+            uint8_t buf[4096]{};
+            f.read(reinterpret_cast<char*>(buf), sizeof(buf));
+            const size_t n = static_cast<size_t>(f.gcount());
+            for (size_t i = 0; i + 11 <= n; ++i) {
+                if (buf[i] == 0x44 && buf[i + 1] == 0x89 && buf[i + 2] == 0x88) {
+                    uint64_t bits = 0;
+                    for (int b = 0; b < 8; ++b) bits = (bits << 8) | buf[i + 3 + b];
+                    double ms = 0.0;
+                    std::memcpy(&ms, &bits, sizeof(ms));
+                    return ms / 1000.0;
+                }
+            }
+            return -1.0;
+        };
+
         m_config.activeMode       = AppMode::Screen;
         m_config.captureSource    = CaptureSourceType::Monitor;
         m_config.outputDirectory  = PathToUtf8(outDir);
@@ -765,24 +833,46 @@ int Application::RunAutomatedSelfTest(const LaunchOptions& opts) {
             m_config.videoContainer = containers[c];
             bool started = m_recorder.Start(m_config, m_gfx.get(), m_capture.get(), &m_audio);
             if (started) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1400));
+                auto t0 = std::chrono::steady_clock::now();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                auto tPause = std::chrono::steady_clock::now();
                 m_recorder.Pause();
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                auto tResume = std::chrono::steady_clock::now();
                 m_recorder.Resume();
-                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
                 RecordingStats st = m_recorder.GetStats();
+                auto tEnd = std::chrono::steady_clock::now();
                 m_recorder.Stop();
+
+                const double activeWallSec =
+                    std::chrono::duration<double>(tPause - t0).count() +
+                    std::chrono::duration<double>(tEnd - tResume).count();
+                const double avgFps = static_cast<double>(st.encodedFrames) / std::max(0.1, activeWallSec);
 
                 auto outPath = Utf8ToPath(st.lastOutputPath);
                 uint64_t fsz = std::filesystem::exists(outPath) ? std::filesystem::file_size(outPath) : 0;
-                CSLOG_INFO("[SELF-TEST] Video %s: frames=%llu fps=%.1f dropped=%llu size=%llu bytes encoder=%s",
+                const double fileDurSec = (c == 0) ? readMp4DurationSec(outPath) : readMkvDurationSec(outPath);
+                const double speedRatio = (fileDurSec > 0.05) ? (activeWallSec / fileDurSec) : 0.0;
+
+                CSLOG_INFO("[SELF-TEST] Video %s: frames=%llu avgFps=%.1f liveFps=%.1f dropped=%llu "
+                           "wall=%.2fs fileDur=%.2fs speed=%.3fx size=%llu bytes encoder=%s",
                           c == 0 ? "MP4" : "MKV",
                           static_cast<unsigned long long>(st.encodedFrames),
+                          avgFps,
                           st.encodedFps,
                           static_cast<unsigned long long>(st.droppedFrames),
+                          activeWallSec,
+                          fileDurSec,
+                          speedRatio,
                           static_cast<unsigned long long>(fsz),
                           st.activeEncoder.c_str());
-                if (st.encodedFrames < 20 || fsz < 8192) ++failures;
+
+                if (st.encodedFrames < 130 || avgFps < 54.0 || fsz < 16384 ||
+                    fileDurSec < 0.0 || std::fabs(speedRatio - 1.0) > 0.12) {
+                    CSLOG_ERROR("[SELF-TEST] Video %s pacing/duration check FAILED!", c == 0 ? "MP4" : "MKV");
+                    ++failures;
+                }
             } else {
                 CSLOG_ERROR("[SELF-TEST] Video %s failed to start: %s",
                            c == 0 ? "MP4" : "MKV", m_recorder.GetStats().lastError.c_str());

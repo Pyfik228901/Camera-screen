@@ -883,10 +883,14 @@ bool VulkanGraphicsBackend::ImportDmaBufPreview(int dmabufFd, uint32_t width, ui
     if (dupFd < 0) return false;
 
     std::lock_guard<std::mutex> lock(m_previewMutex);
-    const int writeSlot = (m_activePreviewSlot < 0) ? 0 : (m_activePreviewSlot ^ 1);
+    const int writeSlot = (m_activePreviewSlot < 0) ? 0 : ((m_activePreviewSlot + 1) % kPreviewSlots);
     LinuxVulkanFrame& slot = m_previewSlots[writeSlot];
 
-    // Release previous slot image cleanly (double-buffered so active slot stays valid for ImGui)
+    // Release previous slot image cleanly (wait for in-flight graphics queue before freeing old DMA-BUF)
+    if (slot.image || slot.imguiDesc) {
+        std::lock_guard<std::mutex> ql(m_queueMutex);
+        vkQueueWaitIdle(m_graphicsQueue);
+    }
     if (slot.imguiDesc) { ImGui_ImplVulkan_RemoveTexture(slot.imguiDesc); slot.imguiDesc = VK_NULL_HANDLE; }
     if (slot.view)      { vkDestroyImageView(m_device, slot.view, nullptr); slot.view = VK_NULL_HANDLE; }
     if (slot.image)     { vkDestroyImage(m_device, slot.image, nullptr); slot.image = VK_NULL_HANDLE; }
@@ -991,11 +995,15 @@ bool VulkanGraphicsBackend::UploadHostBgraPreview(const uint8_t* pixels, uint32_
     if (!pixels || width == 0 || height == 0 || !m_device) return false;
 
     std::lock_guard<std::mutex> lock(m_previewMutex);
-    const int writeSlot = (m_activePreviewSlot < 0) ? 0 : (m_activePreviewSlot ^ 1);
+    const int writeSlot = (m_activePreviewSlot < 0) ? 0 : ((m_activePreviewSlot + 1) % kPreviewSlots);
     LinuxVulkanFrame& slot = m_previewSlots[writeSlot];
 
     const VkFormat fmt = isRgba ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
     if (slot.image == VK_NULL_HANDLE || slot.width != width || slot.height != height || slot.isDmaBuf || slot.isRgba != isRgba) {
+        if (slot.image || slot.imguiDesc) {
+            std::lock_guard<std::mutex> ql(m_queueMutex);
+            vkQueueWaitIdle(m_graphicsQueue);
+        }
         if (slot.imguiDesc) { ImGui_ImplVulkan_RemoveTexture(slot.imguiDesc); slot.imguiDesc = VK_NULL_HANDLE; }
         if (slot.view)      { vkDestroyImageView(m_device, slot.view, nullptr); slot.view = VK_NULL_HANDLE; }
         if (slot.image)     { vkDestroyImage(m_device, slot.image, nullptr); slot.image = VK_NULL_HANDLE; }
